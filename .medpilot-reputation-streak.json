@@ -1,0 +1,474 @@
+{
+  "buckets": {
+    "test-verify-admin": {
+      "rareCredits": 1,
+      "regularCredits": 0,
+      "currentStreak": 1,
+      "longestStreak": 5,
+      "lastClaimDateKey": "2026-12-01",
+      "lastClaimAt": "2026-12-01T05:11:49.698Z",
+      "lastLocation": {
+        "source": "timezone_fallback",
+        "latitude": null,
+        "longitude": null,
+        "accuracyMeters": null,
+        "timezone": "UTC",
+        "locationLabel": "UTC (device time verified)",
+        "capturedAtIso": "2026-12-01T05:11:49.698Z",
+        "localDateKey": "2026-12-01",
+        "localTimeLabel": "05:11 AM"
+      },
+      "totalCheckIns": 6,
+      "recentCheckIns": [
+        {
+          "source": "timezone_fallback",
+          "latitude": null,
+          "longitude": null,
+          "accuracyMeters": null,
+          "timezone": "UTC",
+          "locationLabel": "UTC (device time verified)",
+          "capturedAtIso": "2026-12-01T05:11:49.698Z",
+          "localDateKey": "2026-12-01",
+          "localTimeLabel": "05:11 AM"
+        }
+      ],
+      "ledger": [
+        {
+          "id": "rep-streak-1796101909699-qrpp",
+          "currency": "clinical_merit",
+          "amount": 1,
+          "reputationDelta": 25,
+          "source": "daily_streak",
+          "description": "Day 1 check-in (UTC (device time verified))",
+          "createdAt": "2026-12-01T05:11:49.698Z"
+        }
+      ],
+      "paidRewardClaims": {},
+      "freeRewardClaims": {}
+    },
+    "email:verify@medpilot.gh": {
+      "rareCredits": 1,
+      "regularCredits": 0,
+      "currentStreak": 1,
+      "longestStreak": 5,
+      "lastClaimDateKey": "2026-12-01",
+      "lastClaimAt": "2026-12-01T05:11:49.698Z",
+      "lastLocation": {
+        "source": "timezone_fallback",
+        "latitude": null,
+        "longitude": null,
+        "accuracyMeters": null,
+        "timezone": "UTC",
+        "locationLabel": "UTC (device time verified)",
+        "capturedAtIso": "2026-12-01T05:11:49.698Z",
+        "localDateKey": "2026-12-01",
+        "localTimeLabel": "05:11 AM"
+      },
+      "totalCheckIns": 6,
+      "recentCheckIns": [
+        {
+          "source": "timezone_fallback",
+          "latitude": null,
+          "longitude": null,
+          "accuracyMeters": null,
+          "timezone": "UTC",
+          "locationLabel": "UTC (device time verified)",
+          "capturedAtIso": "2026-12-01T05:11:49.698Z",
+          "localDateKey": "2026-12-01",
+          "localTimeLabel": "05:11 AM"
+        }
+      ],
+      "ledger": [
+        {
+          "id": "rep-streak-1796101909699-qrpp",
+          "currency": "clinical_merit",
+          "amount": 1,
+          "reputationDelta": 25,
+          "source": "daily_streak",
+          "description": "Day 1 check-in (UTC (device time verified))",
+          "createdAt": "2026-12-01T05:11:49.698Z"
+        }
+      ],
+      "paidRewardClaims": {},
+      "freeRewardClaims": {}
+    },
+    "pw-admin-1": {
+      "rareCredits": 0,
+      "regularCredits": 0,
+      "currentStreak": 2,
+      "longestStreak": 2,
+      "lastClaimDateKey": null,
+      "lastClaimAt": null,
+      "lastLocation": null,
+      "totalCheckIns": 0,
+      "recentCheckIns": [],
+      "ledger": [],
+      "paidRewardClaims": {},
+      "freeRewardClaims": {}
+    },
+    "email:admin@medpilot.test": {
+      "rareCredits": 0,
+      "regularCredits": 0,
+      "currentStreak": 2,
+      "longestStreak": 2,
+      "lastClaimDateKey": null,
+      "lastClaimAt": null,
+      "lastLocation": null,
+      "totalCheckIns": 0,
+      "recentCheckIns": [],
+      "ledger": [],
+      "paidRewardClaims": {},
+      "freeRewardClaims": {}
+    },
+    "admin-1": {
+      "rareCredits": 0,
+      "regularCredits": 0,
+      "currentStreak": 2,
+      "longestStreak": 2,
+      "lastClaimDateKey": null,
+      "lastClaimAt": null,
+      "lastLocation": null,
+      "totalCheckIns": 0,
+      "recentCheckIns": [],
+      "ledger": [],
+      "paidRewardClaims": {},
+      "freeRewardClaims": {}
+    },
+    "user-1": {
+      "rareCredits": 0,
+      "regularCredits": 3,
+      "currentStreak": 0,
+      "longestStreak": 0,
+      "lastClaimDateKey": null,
+      "lastClaimAt": null,
+      "lastLocation": null,
+      "totalCheckIns": 0,
+      "recentCheckIns": [],
+      "ledger": [
+        {
+          "id": "rep-free-1796521543207-99h2",
+          "currency": "study_mark",
+          "amount": 3,
+          "reputationDelta": 6,
+          "source": "free_test_completion",
+          "description": "First completion: Ghana STG Malaria Quick Check (100%)",
+          "createdAt": "2026-12-06T01:45:43.207Z"
+        }
+      ],
+      "paidRewardClaims": {},
+      "freeRewardClaims": {
+        "test-1": {
+          "lastRewardDateKey": "2026-12-06"
+        }
+      }
+    },
+    "email:kwame@knust.edu.gh": {
+      "rareCredits": 0,
+      "regularCredits": 3,
+      "currentStreak": 0,
+      "longestStreak": 0,
+      "lastClaimDateKey": null,
+      "lastClaimAt": null,
+      "lastLocation": null,
+      "totalCheckIns": 0,
+      "recentCheckIns": [],
+      "ledger": [
+        {
+          "id": "rep-free-1796521543207-99h2",
+          "currency": "study_mark",
+          "amount": 3,
+          "reputationDelta": 6,
+          "source": "free_test_completion",
+          "description": "First completion: Ghana STG Malaria Quick Check (100%)",
+          "createdAt": "2026-12-06T01:45:43.207Z"
+        }
+      ],
+      "paidRewardClaims": {},
+      "freeRewardClaims": {
+        "test-1": {
+          "lastRewardDateKey": "2026-12-06"
+        }
+      }
+    },
+    "u-admin-1": {
+      "rareCredits": 0,
+      "regularCredits": 0,
+      "currentStreak": 2,
+      "longestStreak": 2,
+      "lastClaimDateKey": null,
+      "lastClaimAt": null,
+      "lastLocation": null,
+      "totalCheckIns": 0,
+      "recentCheckIns": [],
+      "ledger": [],
+      "paidRewardClaims": {},
+      "freeRewardClaims": {}
+    },
+    "76e26a72-3dc7-4b5d-b7cf-42d78f935fdc": {
+      "rareCredits": 1,
+      "regularCredits": 9,
+      "currentStreak": 1,
+      "longestStreak": 1,
+      "lastClaimDateKey": "2026-12-15",
+      "lastClaimAt": "2026-12-15T11:42:41.835Z",
+      "lastLocation": {
+        "source": "timezone_fallback",
+        "latitude": null,
+        "longitude": null,
+        "accuracyMeters": null,
+        "timezone": "UTC",
+        "locationLabel": "UTC (device time verified)",
+        "capturedAtIso": "2026-12-15T11:42:41.835Z",
+        "localDateKey": "2026-12-15",
+        "localTimeLabel": "11:42 AM"
+      },
+      "totalCheckIns": 1,
+      "recentCheckIns": [
+        {
+          "source": "timezone_fallback",
+          "latitude": null,
+          "longitude": null,
+          "accuracyMeters": null,
+          "timezone": "UTC",
+          "locationLabel": "UTC (device time verified)",
+          "capturedAtIso": "2026-12-15T11:42:41.835Z",
+          "localDateKey": "2026-12-15",
+          "localTimeLabel": "11:42 AM"
+        }
+      ],
+      "ledger": [
+        {
+          "id": "rep-streak-1797334961835-br1r",
+          "currency": "clinical_merit",
+          "amount": 1,
+          "reputationDelta": 40,
+          "source": "daily_streak",
+          "description": "Day 1 check-in (UTC (device time verified))",
+          "createdAt": "2026-12-15T11:42:41.835Z"
+        },
+        {
+          "id": "rep-recovered-test-179c2398-ff8d-4a80-861a-3a9c354dd9a1",
+          "currency": "study_mark",
+          "amount": 3,
+          "reputationDelta": 6,
+          "source": "free_test_completion",
+          "description": "Restored test completion: Practice Test",
+          "createdAt": "2026-12-14T06:04:29.346Z"
+        },
+        {
+          "id": "rep-recovered-test-27d12c93-24e9-4eaa-9283-fbf05a2f055b",
+          "currency": "study_mark",
+          "amount": 3,
+          "reputationDelta": 6,
+          "source": "free_test_completion",
+          "description": "Restored test completion: Practice Test",
+          "createdAt": "2026-12-14T06:04:29.346Z"
+        },
+        {
+          "id": "rep-recovered-test-58ba15de-eced-4e29-8077-687f7b904075",
+          "currency": "study_mark",
+          "amount": 3,
+          "reputationDelta": 6,
+          "source": "free_test_completion",
+          "description": "Restored test completion: Practice Test",
+          "createdAt": "2026-12-14T06:04:29.346Z"
+        }
+      ],
+      "paidRewardClaims": {},
+      "freeRewardClaims": {
+        "179c2398-ff8d-4a80-861a-3a9c354dd9a1": {
+          "lastRewardDateKey": "2026-12-14"
+        },
+        "27d12c93-24e9-4eaa-9283-fbf05a2f055b": {
+          "lastRewardDateKey": "2026-12-14"
+        },
+        "58ba15de-eced-4e29-8077-687f7b904075": {
+          "lastRewardDateKey": "2026-12-14"
+        }
+      }
+    },
+    "email:tsikeabigail@gmail.com": {
+      "rareCredits": 1,
+      "regularCredits": 9,
+      "currentStreak": 1,
+      "longestStreak": 1,
+      "lastClaimDateKey": "2026-12-15",
+      "lastClaimAt": "2026-12-15T11:42:41.835Z",
+      "lastLocation": {
+        "source": "timezone_fallback",
+        "latitude": null,
+        "longitude": null,
+        "accuracyMeters": null,
+        "timezone": "UTC",
+        "locationLabel": "UTC (device time verified)",
+        "capturedAtIso": "2026-12-15T11:42:41.835Z",
+        "localDateKey": "2026-12-15",
+        "localTimeLabel": "11:42 AM"
+      },
+      "totalCheckIns": 1,
+      "recentCheckIns": [
+        {
+          "source": "timezone_fallback",
+          "latitude": null,
+          "longitude": null,
+          "accuracyMeters": null,
+          "timezone": "UTC",
+          "locationLabel": "UTC (device time verified)",
+          "capturedAtIso": "2026-12-15T11:42:41.835Z",
+          "localDateKey": "2026-12-15",
+          "localTimeLabel": "11:42 AM"
+        }
+      ],
+      "ledger": [
+        {
+          "id": "rep-streak-1797334961835-br1r",
+          "currency": "clinical_merit",
+          "amount": 1,
+          "reputationDelta": 40,
+          "source": "daily_streak",
+          "description": "Day 1 check-in (UTC (device time verified))",
+          "createdAt": "2026-12-15T11:42:41.835Z"
+        },
+        {
+          "id": "rep-recovered-test-179c2398-ff8d-4a80-861a-3a9c354dd9a1",
+          "currency": "study_mark",
+          "amount": 3,
+          "reputationDelta": 6,
+          "source": "free_test_completion",
+          "description": "Restored test completion: Practice Test",
+          "createdAt": "2026-12-14T06:04:29.346Z"
+        },
+        {
+          "id": "rep-recovered-test-27d12c93-24e9-4eaa-9283-fbf05a2f055b",
+          "currency": "study_mark",
+          "amount": 3,
+          "reputationDelta": 6,
+          "source": "free_test_completion",
+          "description": "Restored test completion: Practice Test",
+          "createdAt": "2026-12-14T06:04:29.346Z"
+        },
+        {
+          "id": "rep-recovered-test-58ba15de-eced-4e29-8077-687f7b904075",
+          "currency": "study_mark",
+          "amount": 3,
+          "reputationDelta": 6,
+          "source": "free_test_completion",
+          "description": "Restored test completion: Practice Test",
+          "createdAt": "2026-12-14T06:04:29.346Z"
+        }
+      ],
+      "paidRewardClaims": {},
+      "freeRewardClaims": {
+        "179c2398-ff8d-4a80-861a-3a9c354dd9a1": {
+          "lastRewardDateKey": "2026-12-14"
+        },
+        "27d12c93-24e9-4eaa-9283-fbf05a2f055b": {
+          "lastRewardDateKey": "2026-12-14"
+        },
+        "58ba15de-eced-4e29-8077-687f7b904075": {
+          "lastRewardDateKey": "2026-12-14"
+        }
+      }
+    },
+    "admin-user-1": {
+      "rareCredits": 1,
+      "regularCredits": 0,
+      "currentStreak": 1,
+      "longestStreak": 1,
+      "lastClaimDateKey": "2026-12-15",
+      "lastClaimAt": "2026-12-15T12:43:41.515Z",
+      "lastLocation": {
+        "source": "timezone_fallback",
+        "latitude": null,
+        "longitude": null,
+        "accuracyMeters": null,
+        "timezone": "UTC",
+        "locationLabel": "UTC (device time verified)",
+        "capturedAtIso": "2026-12-15T12:43:41.515Z",
+        "localDateKey": "2026-12-15",
+        "localTimeLabel": "12:43 PM"
+      },
+      "totalCheckIns": 1,
+      "recentCheckIns": [
+        {
+          "source": "timezone_fallback",
+          "latitude": null,
+          "longitude": null,
+          "accuracyMeters": null,
+          "timezone": "UTC",
+          "locationLabel": "UTC (device time verified)",
+          "capturedAtIso": "2026-12-15T12:43:41.515Z",
+          "localDateKey": "2026-12-15",
+          "localTimeLabel": "12:43 PM"
+        }
+      ],
+      "ledger": [
+        {
+          "id": "rep-streak-1797338621515-px81",
+          "currency": "clinical_merit",
+          "amount": 1,
+          "reputationDelta": 40,
+          "source": "daily_streak",
+          "description": "Day 1 check-in (UTC (device time verified))",
+          "createdAt": "2026-12-15T12:43:41.515Z"
+        }
+      ],
+      "paidRewardClaims": {},
+      "freeRewardClaims": {}
+    },
+    "email:anthonyteslajnr@gmail.com": {
+      "rareCredits": 1,
+      "regularCredits": 0,
+      "currentStreak": 1,
+      "longestStreak": 1,
+      "lastClaimDateKey": "2026-12-15",
+      "lastClaimAt": "2026-12-15T12:43:41.515Z",
+      "lastLocation": {
+        "source": "timezone_fallback",
+        "latitude": null,
+        "longitude": null,
+        "accuracyMeters": null,
+        "timezone": "UTC",
+        "locationLabel": "UTC (device time verified)",
+        "capturedAtIso": "2026-12-15T12:43:41.515Z",
+        "localDateKey": "2026-12-15",
+        "localTimeLabel": "12:43 PM"
+      },
+      "totalCheckIns": 1,
+      "recentCheckIns": [
+        {
+          "source": "timezone_fallback",
+          "latitude": null,
+          "longitude": null,
+          "accuracyMeters": null,
+          "timezone": "UTC",
+          "locationLabel": "UTC (device time verified)",
+          "capturedAtIso": "2026-12-15T12:43:41.515Z",
+          "localDateKey": "2026-12-15",
+          "localTimeLabel": "12:43 PM"
+        }
+      ],
+      "ledger": [
+        {
+          "id": "rep-streak-1797338621515-px81",
+          "currency": "clinical_merit",
+          "amount": 1,
+          "reputationDelta": 40,
+          "source": "daily_streak",
+          "description": "Day 1 check-in (UTC (device time verified))",
+          "createdAt": "2026-12-15T12:43:41.515Z"
+        }
+      ],
+      "paidRewardClaims": {},
+      "freeRewardClaims": {}
+    }
+  },
+  "emailAliases": {
+    "verify@medpilot.gh": "test-verify-admin",
+    "admin@medpilot.test": "u-admin-1",
+    "kwame@knust.edu.gh": "user-1",
+    "admin@medpilot.app": "admin-1",
+    "tsikeabigail@gmail.com": "76e26a72-3dc7-4b5d-b7cf-42d78f935fdc",
+    "anthonyteslajnr@gmail.com": "admin-user-1"
+  }
+}

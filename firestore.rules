@@ -1,0 +1,306 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Default-Deny Catch-All
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Global Security Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'anthonyteslajnr@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidDifficulty(val) {
+      return val is string && val in ['easy', 'medium', 'hard'];
+    }
+
+    function isValidStringList(listVal, maxItems) {
+      return listVal is list &&
+        listVal.size() <= maxItems &&
+        (listVal.size() == 0 || (listVal[0] is string && listVal[0].size() >= 1 && listVal[0].size() <= 500));
+    }
+
+    // 3. Entity Validation Helpers (No existing() or diff() inside helpers)
+    function isValidAdminRole(data) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+        (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 160)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCurriculumModule(data) {
+      return data.keys().hasAll([
+          'id', 'title', 'description', 'sourceFileName', 'difficulty',
+          'isPaid', 'creditCost', 'isPublished', 'sortOrder',
+          'topicCount', 'subtopicCount', 'quizQuestionCount',
+          'ownerUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'title', 'description', 'sourceFileName', 'difficulty',
+          'isPaid', 'creditCost', 'isPublished', 'sortOrder',
+          'topicCount', 'subtopicCount', 'quizQuestionCount',
+          'ownerUid', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 240 &&
+        data.description is string && data.description.size() <= 2000 &&
+        data.sourceFileName is string && data.sourceFileName.size() >= 1 && data.sourceFileName.size() <= 240 &&
+        isValidDifficulty(data.difficulty) &&
+        data.isPaid is bool &&
+        data.creditCost is int && data.creditCost >= 0 && data.creditCost <= 500 &&
+        data.isPublished is bool &&
+        data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 10000 &&
+        data.topicCount is int && data.topicCount >= 0 && data.topicCount <= 500 &&
+        data.subtopicCount is int && data.subtopicCount >= 0 && data.subtopicCount <= 5000 &&
+        data.quizQuestionCount is int && data.quizQuestionCount >= 0 && data.quizQuestionCount <= 2000 &&
+        isValidId(data.ownerUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCurriculumLesson(data) {
+      return data.keys().hasAll([
+          'id', 'moduleId', 'moduleTitle', 'sourceFileName',
+          'topicId', 'topicTitle', 'subtopicId', 'subtopicTitle',
+          'content', 'contentChars', 'orderIndex', 'partIndex',
+          'ownerUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'moduleId', 'moduleTitle', 'sourceFileName',
+          'topicId', 'topicTitle', 'subtopicId', 'subtopicTitle',
+          'content', 'contentChars', 'orderIndex', 'partIndex',
+          'ownerUid', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.moduleId) &&
+        data.moduleTitle is string && data.moduleTitle.size() >= 1 && data.moduleTitle.size() <= 240 &&
+        data.sourceFileName is string && data.sourceFileName.size() >= 1 && data.sourceFileName.size() <= 240 &&
+        isValidId(data.topicId) &&
+        data.topicTitle is string && data.topicTitle.size() >= 1 && data.topicTitle.size() <= 240 &&
+        isValidId(data.subtopicId) &&
+        data.subtopicTitle is string && data.subtopicTitle.size() >= 1 && data.subtopicTitle.size() <= 240 &&
+        data.content is string && data.content.size() >= 1 && data.content.size() <= 32000 &&
+        data.contentChars is int && data.contentChars >= 1 && data.contentChars <= 32000 &&
+        data.orderIndex is int && data.orderIndex >= 0 && data.orderIndex <= 5000 &&
+        data.partIndex is int && data.partIndex >= 1 && data.partIndex <= 100 &&
+        isValidId(data.ownerUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCurriculumMeta(data) {
+      return data.keys().hasAll([
+          'id', 'seedVersion', 'moduleCount', 'lessonCount',
+          'ownerUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'seedVersion', 'moduleCount', 'lessonCount',
+          'ownerUid', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.seedVersion is string && data.seedVersion.size() >= 1 && data.seedVersion.size() <= 128 &&
+        data.moduleCount is int && data.moduleCount >= 0 && data.moduleCount <= 1000 &&
+        data.lessonCount is int && data.lessonCount >= 0 && data.lessonCount <= 20000 &&
+        isValidId(data.ownerUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidModuleTestHistoryRun(data) {
+      return data.keys().hasAll([
+          'runId', 'testId', 'title', 'difficulty', 'questionCount',
+          'isPaid', 'creditCost', 'isTimed', 'timeLimitMinutes',
+          'sampledModuleIds', 'sampledLessonIds', 'questionStems',
+          'ownerUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'runId', 'testId', 'title', 'difficulty', 'questionCount',
+          'isPaid', 'creditCost', 'isTimed', 'timeLimitMinutes',
+          'sampledModuleIds', 'sampledLessonIds', 'questionStems',
+          'ownerUid', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.runId) &&
+        data.testId is string && data.testId.size() >= 1 && data.testId.size() <= 128 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 240 &&
+        isValidDifficulty(data.difficulty) &&
+        data.questionCount is int && data.questionCount >= 1 && data.questionCount <= 100 &&
+        data.isPaid is bool &&
+        data.creditCost is int && data.creditCost >= 0 && data.creditCost <= 500 &&
+        data.isTimed is bool &&
+        data.timeLimitMinutes is int && data.timeLimitMinutes >= 0 && data.timeLimitMinutes <= 600 &&
+        isValidStringList(data.sampledModuleIds, 30) &&
+        isValidStringList(data.sampledLessonIds, 100) &&
+        isValidStringList(data.questionStems, 100) &&
+        isValidId(data.ownerUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // 4. Collection Rules
+    match /test/connection {
+      allow get: if isAdmin();
+      allow list, write: if false;
+    }
+
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser() &&
+        isValidId(uid) &&
+        isValidAdminRole(incoming()) &&
+        incoming().uid == uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow update: if isVerifiedUser() &&
+        isValidId(uid) &&
+        isValidAdminRole(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isAdmin() &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'updatedAt']);
+      allow delete: if isValidId(uid) && isAdmin() && uid != request.auth.uid;
+    }
+
+    match /curriculum_modules/{moduleId} {
+      allow get: if isValidId(moduleId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser() &&
+        isValidId(moduleId) &&
+        isValidCurriculumModule(incoming()) &&
+        incoming().id == moduleId &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow update: if isVerifiedUser() &&
+        isValidId(moduleId) &&
+        isValidCurriculumModule(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isAdmin() &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'description', 'sourceFileName', 'difficulty',
+          'isPaid', 'creditCost', 'isPublished', 'sortOrder',
+          'topicCount', 'subtopicCount', 'quizQuestionCount', 'updatedAt'
+        ]);
+      allow delete: if isValidId(moduleId) && isAdmin();
+    }
+
+    match /curriculum_lessons/{lessonId} {
+      allow get: if isValidId(lessonId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser() &&
+        isValidId(lessonId) &&
+        isValidCurriculumLesson(incoming()) &&
+        incoming().id == lessonId &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin() &&
+        (
+          exists(/databases/$(database)/documents/curriculum_modules/$(incoming().moduleId)) ||
+          existsAfter(/databases/$(database)/documents/curriculum_modules/$(incoming().moduleId))
+        );
+      allow update: if isVerifiedUser() &&
+        isValidId(lessonId) &&
+        isValidCurriculumLesson(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().moduleId == existing().moduleId &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isAdmin() &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'moduleTitle', 'sourceFileName', 'topicId', 'topicTitle',
+          'subtopicId', 'subtopicTitle', 'content', 'contentChars',
+          'orderIndex', 'partIndex', 'updatedAt'
+        ]);
+      allow delete: if isValidId(lessonId) && isAdmin();
+    }
+
+    match /curriculum_meta/{metaId} {
+      allow get: if isValidId(metaId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser() &&
+        isValidId(metaId) &&
+        isValidCurriculumMeta(incoming()) &&
+        incoming().id == metaId &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow update: if isVerifiedUser() &&
+        isValidId(metaId) &&
+        isValidCurriculumMeta(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isAdmin() &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'seedVersion', 'moduleCount', 'lessonCount', 'updatedAt'
+        ]);
+      allow delete: if isValidId(metaId) && isAdmin();
+    }
+
+    match /module_test_history/{runId} {
+      allow get: if isValidId(runId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser() &&
+        isValidId(runId) &&
+        isValidModuleTestHistoryRun(incoming()) &&
+        incoming().runId == runId &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow update: if isVerifiedUser() &&
+        isValidId(runId) &&
+        isValidModuleTestHistoryRun(incoming()) &&
+        incoming().runId == existing().runId &&
+        incoming().testId == existing().testId &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isAdmin() &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'difficulty', 'questionCount', 'isPaid',
+          'creditCost', 'isTimed', 'timeLimitMinutes',
+          'sampledModuleIds', 'sampledLessonIds', 'questionStems', 'updatedAt'
+        ]);
+      allow delete: if isValidId(runId) && isAdmin();
+    }
+  }
+}

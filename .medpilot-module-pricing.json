@@ -1,0 +1,236 @@
+{
+  "id:seed-differential-diagnosis-ghana": {
+    "isPaid": true,
+    "creditCost": 27,
+    "difficulty": "hard",
+    "updatedAt": "2026-12-15T13:08:34.257Z"
+  },
+  "src:differential_diagnosis_in_pharmacy_ghana_course_eda5e8f0.md": {
+    "isPaid": true,
+    "creditCost": 27,
+    "difficulty": "hard",
+    "updatedAt": "2026-12-15T13:08:34.257Z"
+  },
+  "title:differential diagnosis in pharmacy": {
+    "isPaid": true,
+    "creditCost": 27,
+    "difficulty": "hard",
+    "updatedAt": "2026-12-15T13:08:34.257Z"
+  },
+  "id:seed-practical-pharmacy-dispensing-ghana": {
+    "isPaid": true,
+    "creditCost": 37,
+    "difficulty": "hard",
+    "updatedAt": "2026-12-15T13:08:34.532Z"
+  },
+  "src:practical_pharmacy_skills_and_dispensing_ghana_course_ea6c1b82.md": {
+    "isPaid": true,
+    "creditCost": 37,
+    "difficulty": "hard",
+    "updatedAt": "2026-12-15T13:08:34.532Z"
+  },
+  "title:practical pharmacy skills and dispensing": {
+    "isPaid": true,
+    "creditCost": 37,
+    "difficulty": "hard",
+    "updatedAt": "2026-12-15T13:08:34.532Z"
+  },
+  "id:seed-course-02-respiratory-ghana": {
+    "isPaid": true,
+    "creditCost": 12,
+    "difficulty": "medium",
+    "updatedAt": "2026-12-15T13:08:34.791Z"
+  },
+  "src:course_02_respiratory_diseases_and_their_management_f968156b.md": {
+    "isPaid": true,
+    "creditCost": 12,
+    "difficulty": "medium",
+    "updatedAt": "2026-12-15T13:08:34.791Z"
+  },
+  "title:course 02 respiratory diseases and their management": {
+    "isPaid": true,
+    "creditCost": 12,
+    "difficulty": "medium",
+    "updatedAt": "2026-12-15T13:08:34.791Z"
+  },
+  "id:seed-course-03-gastrointestinal-ghana": {
+    "isPaid": true,
+    "creditCost": 12,
+    "difficulty": "medium",
+    "updatedAt": "2026-12-15T13:08:35.101Z"
+  },
+  "src:course_03_gastrointestinal_diseases_and_their_management_71f9ef9d.md": {
+    "isPaid": true,
+    "creditCost": 12,
+    "difficulty": "medium",
+    "updatedAt": "2026-12-15T13:08:35.101Z"
+  },
+  "title:course 03 gastrointestinal diseases and their management": {
+    "isPaid": true,
+    "creditCost": 12,
+    "difficulty": "medium",
+    "updatedAt": "2026-12-15T13:08:35.101Z"
+  },
+  "id:seed-course-04-cardiovascular-ghana": {
+    "isPaid": true,
+    "creditCost": 10,
+    "difficulty": "medium",
+    "updatedAt": "2026-12-15T13:08:35.325Z"
+  },
+  "src:course_04_cardiovascular_diseases_and_their_management_ec68e9b0.md": {
+    "isPaid": true,
+    "creditCost": 10,
+    "difficulty": "medium",
+    "updatedAt": "2026-12-15T13:08:35.325Z"
+  },
+  "title:course 04 cardiovascular diseases and their management": {
+    "isPaid": true,
+    "creditCost": 10,
+    "difficulty": "medium",
+    "updatedAt": "2026-12-15T13:08:35.325Z"
+  },
+  "id:seed-course-05-endocrine-ghana": {
+    "isPaid": true,
+    "creditCost": 10,
+    "difficulty": "medium",
+    "updatedAt": "2026-12-15T13:08:35.684Z"
+  },
+  "src:course_05_endocrine_and_metabolic_disorders_8eafe921.md": {
+    "isPaid": true,
+    "creditCost": 10,
+    "difficulty": "medium",
+    "updatedAt": "2026-12-15T13:08:35.684Z"
+  },
+  "title:course 05 endocrine and metabolic disorders": {
+    "isPaid": true,
+    "creditCost": 10,
+    "difficulty": "medium",
+    "updatedAt": "2026-12-15T13:08:35.684Z"
+  },
+  "id:seed-course-06-infectious-ghana": {
+    "isPaid": true,
+    "creditCost": 12,
+    "difficulty": "medium",
+    "updatedAt": "2026-12-15T13:08:35.922Z"
+  },
+  "src:course_06_infectious_diseases_and_their_management_af2b3eae.md": {
+    "isPaid": true,
+    "creditCost": 12,
+    "difficulty": "medium",
+    "updatedAt": "2026-12-15T13:08:35.922Z"
+  },
+  "title:course 06 infectious diseases and their management": {
+    "isPaid": true,
+    "creditCost": 12,
+    "difficulty": "medium",
+    "updatedAt": "2026-12-15T13:08:35.922Z"
+  },
+  "id:seed-course-07-general-pharmacology-ghana": {
+    "isPaid": true,
+    "creditCost": 10,
+    "difficulty": "medium",
+    "updatedAt": "2026-12-15T13:08:36.148Z"
+  },
+  "src:course_07_general_pharmacology_51245044.md": {
+    "isPaid": true,
+    "creditCost": 10,
+    "difficulty": "medium",
+    "updatedAt": "2026-12-15T13:08:36.148Z"
+  },
+  "title:course 07 general pharmacology": {
+    "isPaid": true,
+    "creditCost": 10,
+    "difficulty": "medium",
+    "updatedAt": "2026-12-15T13:08:36.148Z"
+  },
+  "id:seed-course-08-drug-classification-ghana": {
+    "isPaid": true,
+    "creditCost": 10,
+    "difficulty": "medium",
+    "updatedAt": "2026-12-15T13:08:36.383Z"
+  },
+  "src:course_08_drug_classification_and_mechanisms_of_action_010e6c9e.md": {
+    "isPaid": true,
+    "creditCost": 10,
+    "difficulty": "medium",
+    "updatedAt": "2026-12-15T13:08:36.383Z"
+  },
+  "title:course 08 drug classification and mechanisms of action": {
+    "isPaid": true,
+    "creditCost": 10,
+    "difficulty": "medium",
+    "updatedAt": "2026-12-15T13:08:36.383Z"
+  },
+  "id:seed-course-09-adr-safety-ghana": {
+    "isPaid": true,
+    "creditCost": 10,
+    "difficulty": "medium",
+    "updatedAt": "2026-12-15T13:08:36.769Z"
+  },
+  "src:course_09_adverse_drug_reactions_and_medication_safety_b8bed2ae.md": {
+    "isPaid": true,
+    "creditCost": 10,
+    "difficulty": "medium",
+    "updatedAt": "2026-12-15T13:08:36.769Z"
+  },
+  "title:course 09 adverse drug reactions and medication safety": {
+    "isPaid": true,
+    "creditCost": 10,
+    "difficulty": "medium",
+    "updatedAt": "2026-12-15T13:08:36.769Z"
+  },
+  "id:seed-course-10-drug-interactions-ghana": {
+    "isPaid": true,
+    "creditCost": 10,
+    "difficulty": "medium",
+    "updatedAt": "2026-12-15T13:08:37.004Z"
+  },
+  "src:course_10_drug_interactions_and_contraindications_3aca2dfd.md": {
+    "isPaid": true,
+    "creditCost": 10,
+    "difficulty": "medium",
+    "updatedAt": "2026-12-15T13:08:37.004Z"
+  },
+  "title:course 10 drug interactions and contraindications": {
+    "isPaid": true,
+    "creditCost": 10,
+    "difficulty": "medium",
+    "updatedAt": "2026-12-15T13:08:37.004Z"
+  },
+  "id:seed-course-11-antibiotic-stewardship-ghana": {
+    "isPaid": true,
+    "creditCost": 10,
+    "difficulty": "medium",
+    "updatedAt": "2026-12-15T13:08:37.229Z"
+  },
+  "src:course_11_antibiotic_pharmacology_and_antimicrobial_stewardship_e5786432.md": {
+    "isPaid": true,
+    "creditCost": 10,
+    "difficulty": "medium",
+    "updatedAt": "2026-12-15T13:08:37.229Z"
+  },
+  "title:course 11 antibiotic pharmacology and antimicrobial stewardship": {
+    "isPaid": true,
+    "creditCost": 10,
+    "difficulty": "medium",
+    "updatedAt": "2026-12-15T13:08:37.229Z"
+  },
+  "id:seed-course-12-special-populations-ghana": {
+    "isPaid": true,
+    "creditCost": 10,
+    "difficulty": "medium",
+    "updatedAt": "2026-12-15T13:08:37.446Z"
+  },
+  "src:course_12_special_populations_and_medication_use_3362f415.md": {
+    "isPaid": true,
+    "creditCost": 10,
+    "difficulty": "medium",
+    "updatedAt": "2026-12-15T13:08:37.446Z"
+  },
+  "title:course 12 special populations and medication use": {
+    "isPaid": true,
+    "creditCost": 10,
+    "difficulty": "medium",
+    "updatedAt": "2026-12-15T13:08:37.446Z"
+  }
+}

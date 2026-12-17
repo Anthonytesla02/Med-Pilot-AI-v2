@@ -1,0 +1,425 @@
+{
+  "entities": {
+    "AdminRole": {
+      "title": "AdminRole",
+      "description": "Authorized Firebase administrator record granting access to Firestore curriculum modules and AI test history.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Authentication user UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified administrator email address.",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name for the administrator.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the admin record was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the admin record was last updated."
+        }
+      },
+      "required": ["uid", "email", "createdAt", "updatedAt"]
+    },
+    "CurriculumModule": {
+      "title": "CurriculumModule",
+      "description": "Metadata for a pharmacy or clinical learning module stored in Firestore.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Stable module identifier.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Course or module title.",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "description": {
+          "type": "string",
+          "description": "Summary description of the module.",
+          "minLength": 0,
+          "maxLength": 2000
+        },
+        "sourceFileName": {
+          "type": "string",
+          "description": "Original Markdown filename uploaded or seeded for this module.",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "difficulty": {
+          "type": "string",
+          "description": "Module difficulty level.",
+          "enum": ["easy", "medium", "hard"]
+        },
+        "isPaid": {
+          "type": "boolean",
+          "description": "Whether unlocking this module requires learner credits."
+        },
+        "creditCost": {
+          "type": "integer",
+          "description": "One-time credit unlock price for paid modules, or 0 for free modules."
+        },
+        "isPublished": {
+          "type": "boolean",
+          "description": "Whether the module is published."
+        },
+        "sortOrder": {
+          "type": "integer",
+          "description": "Display ordering index."
+        },
+        "topicCount": {
+          "type": "integer",
+          "description": "Number of topics inside the module."
+        },
+        "subtopicCount": {
+          "type": "integer",
+          "description": "Number of subtopic lessons inside the module."
+        },
+        "quizQuestionCount": {
+          "type": "integer",
+          "description": "Number of built-in module quiz questions."
+        },
+        "ownerUid": {
+          "type": "string",
+          "description": "Firebase UID of the admin who stored or synced this module.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when stored."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated."
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "description",
+        "sourceFileName",
+        "difficulty",
+        "isPaid",
+        "creditCost",
+        "isPublished",
+        "sortOrder",
+        "topicCount",
+        "subtopicCount",
+        "quizQuestionCount",
+        "ownerUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CurriculumLesson": {
+      "title": "CurriculumLesson",
+      "description": "Individual subtopic lesson chunk belonging to a Firestore curriculum module, used for randomized non-repetitive AI test generation.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Deterministic lesson chunk document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "moduleId": {
+          "type": "string",
+          "description": "Parent module ID in curriculum_modules.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "moduleTitle": {
+          "type": "string",
+          "description": "Title of the parent module.",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "sourceFileName": {
+          "type": "string",
+          "description": "Original Markdown source file name.",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "topicId": {
+          "type": "string",
+          "description": "Parent topic ID within the module.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "topicTitle": {
+          "type": "string",
+          "description": "Parent topic title within the module.",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "subtopicId": {
+          "type": "string",
+          "description": "Subtopic identifier within the topic.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "subtopicTitle": {
+          "type": "string",
+          "description": "Lesson / subtopic heading.",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "content": {
+          "type": "string",
+          "description": "Full Markdown instructional text for this lesson chunk.",
+          "minLength": 1,
+          "maxLength": 32000
+        },
+        "contentChars": {
+          "type": "integer",
+          "description": "Character count of the lesson content."
+        },
+        "orderIndex": {
+          "type": "integer",
+          "description": "Sequential lesson index across the module."
+        },
+        "partIndex": {
+          "type": "integer",
+          "description": "Part number (1-based) if a long lesson was chunked."
+        },
+        "ownerUid": {
+          "type": "string",
+          "description": "Firebase UID of the admin who stored or synced this lesson.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when stored."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated."
+        }
+      },
+      "required": [
+        "id",
+        "moduleId",
+        "moduleTitle",
+        "sourceFileName",
+        "topicId",
+        "topicTitle",
+        "subtopicId",
+        "subtopicTitle",
+        "content",
+        "contentChars",
+        "orderIndex",
+        "partIndex",
+        "ownerUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CurriculumMeta": {
+      "title": "CurriculumMeta",
+      "description": "Seed sentinel metadata tracking synced curriculum version and counts in Firestore.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Metadata sentinel ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "seedVersion": {
+          "type": "string",
+          "description": "Curriculum seed dataset version identifier.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "moduleCount": {
+          "type": "integer",
+          "description": "Count of stored curriculum modules."
+        },
+        "lessonCount": {
+          "type": "integer",
+          "description": "Count of stored curriculum lesson chunks."
+        },
+        "ownerUid": {
+          "type": "string",
+          "description": "Firebase UID of the admin who completed the sync.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last synced."
+        }
+      },
+      "required": [
+        "id",
+        "seedVersion",
+        "moduleCount",
+        "lessonCount",
+        "ownerUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ModuleTestHistoryRun": {
+      "title": "ModuleTestHistoryRun",
+      "description": "Audit record of generated tests built from Firestore modules to prevent future repetition across lessons and question stems.",
+      "type": "object",
+      "properties": {
+        "runId": {
+          "type": "string",
+          "description": "Unique generation run ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "testId": {
+          "type": "string",
+          "description": "Published or staged practice test ID.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "title": {
+          "type": "string",
+          "description": "Generated practice test title.",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "difficulty": {
+          "type": "string",
+          "description": "Difficulty preset used for the test.",
+          "enum": ["easy", "medium", "hard"]
+        },
+        "questionCount": {
+          "type": "integer",
+          "description": "Number of generated MCQs."
+        },
+        "isPaid": {
+          "type": "boolean",
+          "description": "Whether the generated test requires credits."
+        },
+        "creditCost": {
+          "type": "integer",
+          "description": "Credit cost of the test (0 if free)."
+        },
+        "isTimed": {
+          "type": "boolean",
+          "description": "Whether the test has a countdown timer."
+        },
+        "timeLimitMinutes": {
+          "type": "integer",
+          "description": "Timer duration in minutes, or 0 if untimed."
+        },
+        "sampledModuleIds": {
+          "type": "array",
+          "description": "Bounded list of module IDs sampled during generation."
+        },
+        "sampledLessonIds": {
+          "type": "array",
+          "description": "Bounded list of lesson IDs sampled during generation."
+        },
+        "questionStems": {
+          "type": "array",
+          "description": "Bounded list of generated question stems stored to block future repetition."
+        },
+        "ownerUid": {
+          "type": "string",
+          "description": "Firebase UID of the admin who generated this test.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when generated."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated."
+        }
+      },
+      "required": [
+        "runId",
+        "testId",
+        "title",
+        "difficulty",
+        "questionCount",
+        "isPaid",
+        "creditCost",
+        "isTimed",
+        "timeLimitMinutes",
+        "sampledModuleIds",
+        "sampledLessonIds",
+        "questionStems",
+        "ownerUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminRole" },
+      "description": "Authorized admin UID allowlist documents."
+    },
+    "/curriculum_modules/{moduleId}": {
+      "schema": { "$ref": "#/entities/CurriculumModule" },
+      "description": "Master curriculum modules stored in Firestore."
+    },
+    "/curriculum_lessons/{lessonId}": {
+      "schema": { "$ref": "#/entities/CurriculumLesson" },
+      "description": "Subtopic lesson chunks linked to curriculum_modules for randomized AI test sampling."
+    },
+    "/curriculum_meta/{metaId}": {
+      "schema": { "$ref": "#/entities/CurriculumMeta" },
+      "description": "Idempotent curriculum seed sentinel documents."
+    },
+    "/module_test_history/{runId}": {
+      "schema": { "$ref": "#/entities/ModuleTestHistoryRun" },
+      "description": "History of module-bank AI generated exams for non-repetitiveness tracking."
+    }
+  }
+}

@@ -1,0 +1,368 @@
+{
+  "overrides": {},
+  "knownUsers": {
+    "dd8b0f1f-11e8-4d6e-af7a-a33a3699f9c4": {
+      "id": "dd8b0f1f-11e8-4d6e-af7a-a33a3699f9c4",
+      "email": "anthonyteslajnr@gmail.com",
+      "full_name": "Anthony Tesla",
+      "display_name": null,
+      "avatar_url": null,
+      "school_name": "Origin College",
+      "custom_school_name": null,
+      "leaderboard_opt_in": false,
+      "roles": [
+        "teacher",
+        "admin"
+      ],
+      "credits": 12,
+      "created_at": "2026-11-20T17:40:32.185431+00:00",
+      "lastSeenAt": "2026-12-15T12:40:45.551Z",
+      "pendingConfirmation": false
+    },
+    "0d5324a6-c91a-4c54-978f-6c99b9141cc4": {
+      "id": "0d5324a6-c91a-4c54-978f-6c99b9141cc4",
+      "email": "agent-target-updated+1797183222003@example.com",
+      "full_name": "Verified Learner",
+      "display_name": "Verified",
+      "avatar_url": "https://example.com/avatar.jpg",
+      "school_name": "Other",
+      "custom_school_name": "Playwright Training College",
+      "leaderboard_opt_in": true,
+      "roles": [
+        "teacher"
+      ],
+      "credits": 15,
+      "created_at": "2026-12-13T17:33:42.878403+00:00",
+      "lastSeenAt": "2026-12-13T17:34:12.503205+00:00",
+      "pendingConfirmation": false
+    },
+    "2a1bba1c-c13f-4cbd-aea7-269ce6764c7f": {
+      "id": "2a1bba1c-c13f-4cbd-aea7-269ce6764c7f",
+      "email": "netoc85098@kosave.com",
+      "full_name": "Mr. Test",
+      "display_name": null,
+      "avatar_url": null,
+      "school_name": "Origin College",
+      "custom_school_name": null,
+      "leaderboard_opt_in": false,
+      "roles": [
+        "worker_intern"
+      ],
+      "credits": 10,
+      "created_at": "2026-12-13T17:03:24.668888+00:00",
+      "lastSeenAt": "2026-12-13T17:03:24.668888+00:00",
+      "pendingConfirmation": false
+    },
+    "9380c2ee-c57e-484b-b91a-fb7dd7ddf183": {
+      "id": "9380c2ee-c57e-484b-b91a-fb7dd7ddf183",
+      "email": "sdablaker@gmail.com",
+      "full_name": "Naomi Kanor",
+      "display_name": null,
+      "avatar_url": null,
+      "school_name": "Origin College",
+      "custom_school_name": null,
+      "leaderboard_opt_in": false,
+      "roles": [
+        "student"
+      ],
+      "credits": 9,
+      "created_at": "2026-12-10T20:09:29.185972+00:00",
+      "lastSeenAt": "2026-12-10T20:09:29.185972+00:00",
+      "pendingConfirmation": false
+    },
+    "8db43315-8500-493e-b298-a23c741de848": {
+      "id": "8db43315-8500-493e-b298-a23c741de848",
+      "email": "origincollege@gmail.com",
+      "full_name": "Offei Osaibiah Abigail",
+      "display_name": null,
+      "avatar_url": null,
+      "school_name": "Origin College",
+      "custom_school_name": null,
+      "leaderboard_opt_in": false,
+      "roles": [
+        "student"
+      ],
+      "credits": 10,
+      "created_at": "2026-12-10T19:55:39.949146+00:00",
+      "lastSeenAt": "2026-12-10T19:55:39.949146+00:00",
+      "pendingConfirmation": false
+    },
+    "c0d5fc2d-5c2a-4b97-87ea-8f92e48ce546": {
+      "id": "c0d5fc2d-5c2a-4b97-87ea-8f92e48ce546",
+      "email": "lawrenciaaboagye929@gmail.com",
+      "full_name": "Lawrencia Aboagye",
+      "display_name": null,
+      "avatar_url": null,
+      "school_name": "Origin College",
+      "custom_school_name": null,
+      "leaderboard_opt_in": false,
+      "roles": [
+        "student"
+      ],
+      "credits": 9,
+      "created_at": "2026-12-10T18:52:18.529745+00:00",
+      "lastSeenAt": "2026-12-10T18:52:18.529745+00:00",
+      "pendingConfirmation": false
+    },
+    "34c31bfc-cd31-4ff6-9713-1aa06caf3d23": {
+      "id": "34c31bfc-cd31-4ff6-9713-1aa06caf3d23",
+      "email": "praiseyeboah361@gmail.com",
+      "full_name": "PraiseYeboah",
+      "display_name": null,
+      "avatar_url": null,
+      "school_name": "Origin College",
+      "custom_school_name": null,
+      "leaderboard_opt_in": false,
+      "roles": [
+        "student"
+      ],
+      "credits": 10,
+      "created_at": "2026-12-10T17:43:51.149455+00:00",
+      "lastSeenAt": "2026-12-10T17:43:51.149455+00:00",
+      "pendingConfirmation": false
+    },
+    "bfb5d2e5-a3bf-4fa4-bc2f-5ccc76bb1956": {
+      "id": "bfb5d2e5-a3bf-4fa4-bc2f-5ccc76bb1956",
+      "email": "angelinalartey72@gmail.com",
+      "full_name": "Angelina Lartey",
+      "display_name": null,
+      "avatar_url": null,
+      "school_name": "Origin College",
+      "custom_school_name": null,
+      "leaderboard_opt_in": false,
+      "roles": [
+        "student"
+      ],
+      "credits": 8,
+      "created_at": "2026-12-10T16:45:09.093891+00:00",
+      "lastSeenAt": "2026-12-10T16:45:09.093891+00:00",
+      "pendingConfirmation": false
+    },
+    "50079bbd-94a1-4b0e-aa70-b0fc467f8201": {
+      "id": "50079bbd-94a1-4b0e-aa70-b0fc467f8201",
+      "email": "jasongrubb006@gmail.com",
+      "full_name": "Aaaa",
+      "display_name": null,
+      "avatar_url": null,
+      "school_name": "Origin College",
+      "custom_school_name": null,
+      "leaderboard_opt_in": false,
+      "roles": [
+        "student"
+      ],
+      "credits": 10,
+      "created_at": "2026-12-10T16:38:08.170884+00:00",
+      "lastSeenAt": "2026-12-10T16:38:08.170884+00:00",
+      "pendingConfirmation": false
+    },
+    "76e26a72-3dc7-4b5d-b7cf-42d78f935fdc": {
+      "id": "76e26a72-3dc7-4b5d-b7cf-42d78f935fdc",
+      "email": "tsikeabigail@gmail.com",
+      "full_name": "Nanayaa tsike",
+      "display_name": null,
+      "avatar_url": null,
+      "school_name": "Origin College",
+      "custom_school_name": null,
+      "leaderboard_opt_in": false,
+      "roles": [
+        "student"
+      ],
+      "credits": 283,
+      "created_at": "2026-12-10T09:28:27.505646+00:00",
+      "lastSeenAt": "2026-12-15T11:40:52.285Z",
+      "pendingConfirmation": false
+    },
+    "4803c8a2-a68c-4c69-b0ee-83ad4e471af9": {
+      "id": "4803c8a2-a68c-4c69-b0ee-83ad4e471af9",
+      "email": "kasmakose@gmail.com",
+      "full_name": "Michael Annan Kasukose",
+      "display_name": null,
+      "avatar_url": null,
+      "school_name": "Origin College",
+      "custom_school_name": null,
+      "leaderboard_opt_in": false,
+      "roles": [
+        "teacher"
+      ],
+      "credits": 100,
+      "created_at": "2026-12-07T10:01:42.048823+00:00",
+      "lastSeenAt": "2026-12-07T10:01:42.048823+00:00",
+      "pendingConfirmation": false
+    },
+    "55bfe533-2381-471f-be37-f4c13927bb9d": {
+      "id": "55bfe533-2381-471f-be37-f4c13927bb9d",
+      "email": "jaybless@gmail.com",
+      "full_name": "Janet Adzo Kporvu",
+      "display_name": null,
+      "avatar_url": null,
+      "school_name": "Origin College",
+      "custom_school_name": null,
+      "leaderboard_opt_in": false,
+      "roles": [
+        "student"
+      ],
+      "credits": 10,
+      "created_at": "2026-12-04T18:55:24.640795+00:00",
+      "lastSeenAt": "2026-12-04T18:55:24.640795+00:00",
+      "pendingConfirmation": false
+    },
+    "594ac430-09c0-4870-aeaf-6e33831fe1bc": {
+      "id": "594ac430-09c0-4870-aeaf-6e33831fe1bc",
+      "email": "mjay09175@gmail.com",
+      "full_name": "Janet Adzo Kporvu",
+      "display_name": null,
+      "avatar_url": null,
+      "school_name": "Origin College",
+      "custom_school_name": null,
+      "leaderboard_opt_in": false,
+      "roles": [
+        "student"
+      ],
+      "credits": 4,
+      "created_at": "2026-12-04T18:50:51.64866+00:00",
+      "lastSeenAt": "2026-12-04T18:50:51.64866+00:00",
+      "pendingConfirmation": false
+    },
+    "fa75b064-7c04-4484-93b6-9f4787a0f76a": {
+      "id": "fa75b064-7c04-4484-93b6-9f4787a0f76a",
+      "email": "emmanuel.dorklu104@gmail.com",
+      "full_name": "Emmanuel Dorklu",
+      "display_name": null,
+      "avatar_url": null,
+      "school_name": "Origin College",
+      "custom_school_name": null,
+      "leaderboard_opt_in": false,
+      "roles": [
+        "student"
+      ],
+      "credits": 10,
+      "created_at": "2026-12-04T17:58:44.804055+00:00",
+      "lastSeenAt": "2026-12-04T17:58:44.804055+00:00",
+      "pendingConfirmation": false
+    },
+    "31740dbe-f486-49e4-be05-fc8002443bf5": {
+      "id": "31740dbe-f486-49e4-be05-fc8002443bf5",
+      "email": "m.arywayoe9@gmail.com",
+      "full_name": "Mary Wayo",
+      "display_name": null,
+      "avatar_url": null,
+      "school_name": "Origin College",
+      "custom_school_name": null,
+      "leaderboard_opt_in": false,
+      "roles": [
+        "student"
+      ],
+      "credits": 9,
+      "created_at": "2026-12-04T17:55:51.867519+00:00",
+      "lastSeenAt": "2026-12-04T17:55:51.867519+00:00",
+      "pendingConfirmation": false
+    },
+    "3d22b76b-0b70-447e-bc87-ebf9b10adbe5": {
+      "id": "3d22b76b-0b70-447e-bc87-ebf9b10adbe5",
+      "email": "marywayoe9@gmail.com",
+      "full_name": "Mary Wayo",
+      "display_name": null,
+      "avatar_url": null,
+      "school_name": "Origin College",
+      "custom_school_name": null,
+      "leaderboard_opt_in": false,
+      "roles": [
+        "worker_intern"
+      ],
+      "credits": 9,
+      "created_at": "2026-12-04T08:55:19.895015+00:00",
+      "lastSeenAt": "2026-12-04T08:55:19.895015+00:00",
+      "pendingConfirmation": false
+    },
+    "37855672-c262-4c82-882a-25016fbaf6de": {
+      "id": "37855672-c262-4c82-882a-25016fbaf6de",
+      "email": "gasantewaa13@gmail.com",
+      "full_name": "Gloria Asantewaa",
+      "display_name": null,
+      "avatar_url": null,
+      "school_name": "Origin College",
+      "custom_school_name": null,
+      "leaderboard_opt_in": false,
+      "roles": [
+        "student"
+      ],
+      "credits": 10,
+      "created_at": "2026-12-03T10:48:08.500903+00:00",
+      "lastSeenAt": "2026-12-03T10:48:08.500903+00:00",
+      "pendingConfirmation": false
+    },
+    "2e7acb63-991c-4d79-917d-a0e145757fe9": {
+      "id": "2e7acb63-991c-4d79-917d-a0e145757fe9",
+      "email": "testhublogos@gmail.com",
+      "full_name": "Andrews Lartey",
+      "display_name": null,
+      "avatar_url": null,
+      "school_name": "Origin College",
+      "custom_school_name": null,
+      "leaderboard_opt_in": false,
+      "roles": [
+        "student"
+      ],
+      "credits": 10,
+      "created_at": "2026-12-03T06:29:24.930222+00:00",
+      "lastSeenAt": "2026-12-03T06:29:24.930222+00:00",
+      "pendingConfirmation": false
+    },
+    "42cd3f03-7fcf-41d0-8d1a-16ed6bd51a72": {
+      "id": "42cd3f03-7fcf-41d0-8d1a-16ed6bd51a72",
+      "email": "hubtel-verify-1796139535448@gmail.com",
+      "full_name": "Hubtel QA Student",
+      "display_name": null,
+      "avatar_url": null,
+      "school_name": "Origin College",
+      "custom_school_name": null,
+      "leaderboard_opt_in": false,
+      "roles": [
+        "student"
+      ],
+      "credits": 10,
+      "created_at": "2026-12-01T15:38:56.620665+00:00",
+      "lastSeenAt": "2026-12-01T15:38:56.620665+00:00",
+      "pendingConfirmation": false
+    },
+    "ccf2b9ed-d5e3-4b72-bbd7-069e38a9a763": {
+      "id": "ccf2b9ed-d5e3-4b72-bbd7-069e38a9a763",
+      "email": "buybesttraffic@gmail.com",
+      "full_name": "Test",
+      "display_name": null,
+      "avatar_url": null,
+      "school_name": "Origin College",
+      "custom_school_name": null,
+      "leaderboard_opt_in": false,
+      "roles": [
+        "student"
+      ],
+      "credits": 10,
+      "created_at": "2026-11-22T08:55:15.877669+00:00",
+      "lastSeenAt": "2026-11-22T08:55:15.877669+00:00",
+      "pendingConfirmation": false
+    }
+  },
+  "emailAliases": {
+    "anthonyteslajnr@gmail.com": "dd8b0f1f-11e8-4d6e-af7a-a33a3699f9c4",
+    "agent-target-updated+1797183222003@example.com": "0d5324a6-c91a-4c54-978f-6c99b9141cc4",
+    "netoc85098@kosave.com": "2a1bba1c-c13f-4cbd-aea7-269ce6764c7f",
+    "sdablaker@gmail.com": "9380c2ee-c57e-484b-b91a-fb7dd7ddf183",
+    "origincollege@gmail.com": "8db43315-8500-493e-b298-a23c741de848",
+    "lawrenciaaboagye929@gmail.com": "c0d5fc2d-5c2a-4b97-87ea-8f92e48ce546",
+    "praiseyeboah361@gmail.com": "34c31bfc-cd31-4ff6-9713-1aa06caf3d23",
+    "angelinalartey72@gmail.com": "bfb5d2e5-a3bf-4fa4-bc2f-5ccc76bb1956",
+    "jasongrubb006@gmail.com": "50079bbd-94a1-4b0e-aa70-b0fc467f8201",
+    "tsikeabigail@gmail.com": "76e26a72-3dc7-4b5d-b7cf-42d78f935fdc",
+    "kasmakose@gmail.com": "4803c8a2-a68c-4c69-b0ee-83ad4e471af9",
+    "jaybless@gmail.com": "55bfe533-2381-471f-be37-f4c13927bb9d",
+    "mjay09175@gmail.com": "594ac430-09c0-4870-aeaf-6e33831fe1bc",
+    "emmanuel.dorklu104@gmail.com": "fa75b064-7c04-4484-93b6-9f4787a0f76a",
+    "m.arywayoe9@gmail.com": "31740dbe-f486-49e4-be05-fc8002443bf5",
+    "marywayoe9@gmail.com": "3d22b76b-0b70-447e-bc87-ebf9b10adbe5",
+    "gasantewaa13@gmail.com": "37855672-c262-4c82-882a-25016fbaf6de",
+    "testhublogos@gmail.com": "2e7acb63-991c-4d79-917d-a0e145757fe9",
+    "hubtel-verify-1796139535448@gmail.com": "42cd3f03-7fcf-41d0-8d1a-16ed6bd51a72",
+    "buybesttraffic@gmail.com": "ccf2b9ed-d5e3-4b72-bbd7-069e38a9a763"
+  }
+}

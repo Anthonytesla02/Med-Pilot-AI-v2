@@ -1,0 +1,8 @@
+{
+  "name": "Med Pilot AI",
+  "description": "Ghana-focused pharmacy and medical learning platform built around Ghana Standard Treatment Guidelines (STG).",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

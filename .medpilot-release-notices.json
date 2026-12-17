@@ -1,0 +1,39 @@
+{
+  "notices": [
+    {
+      "id": "rel-verify-paid-case",
+      "kind": "case",
+      "itemId": "rx-case-seed-malaria-rdt",
+      "title": "Fever Requesting Antimalarial Without RDT",
+      "description": "Manage an acute febrile presentation under GHS Malaria Triage and Ghana STG RDT-first guidelines.",
+      "topic": "Malaria Triage & GHS RDT Policy",
+      "difficulty": "easy",
+      "questionCount": null,
+      "subtopicCount": null,
+      "isPaid": true,
+      "creditCost": 5,
+      "caseSource": "local",
+      "publishedAt": "2026-12-15T11:40:00.000Z",
+      "publishedByName": "Admin",
+      "publishedById": null
+    },
+    {
+      "id": "rel-verify-free-test",
+      "kind": "test",
+      "itemId": "a4-pharmacy-training-questions-1",
+      "title": "A4: Pharmacy Training Questions",
+      "description": "Foundational pharmacy training MCQs covering Ghana Act 857 & Act 851 regulations, dispensing, and cold-chain storage.",
+      "topic": "Ghana Pharmacy Practice",
+      "difficulty": "medium",
+      "questionCount": 64,
+      "subtopicCount": null,
+      "isPaid": false,
+      "creditCost": 0,
+      "caseSource": null,
+      "publishedAt": "2026-12-15T11:39:00.000Z",
+      "publishedByName": "Admin",
+      "publishedById": null
+    }
+  ],
+  "dismissedByUser": {}
+}

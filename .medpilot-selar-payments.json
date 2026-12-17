@@ -1,0 +1,40 @@
+{
+  "orders": {
+    "MP-MX664KVM-305EEF03": {
+      "clientReference": "MP-MX664KVM-305EEF03",
+      "userId": "dd8b0f1f-11e8-4d6e-af7a-a33a3699f9c4",
+      "userEmail": "anthonyteslajnr@gmail.com",
+      "customerName": "Anthony Tesla",
+      "packId": "e9704383-2471-43b5-9c48-3a83a4c65c26",
+      "packCode": "basic",
+      "packName": "Basic",
+      "credits": 5,
+      "amountGhs": 10,
+      "amountPesewas": 1000,
+      "paidAmountPesewas": null,
+      "currency": "GHS",
+      "status": "initiated",
+      "mode": "live",
+      "provider": "selar",
+      "selarOrderId": null,
+      "selarTransactionRef": null,
+      "receiptNote": null,
+      "receiptSubmittedAt": null,
+      "verifiedBy": null,
+      "failureReason": null,
+      "creditsAwarded": false,
+      "creditedAt": null,
+      "checkoutUrl": "https://selar.com/6569tr9961?add_to_cart=1&email=anthonyteslajnr%40gmail.com&fullname=Anthony+Tesla",
+      "createdAt": "2026-12-02T13:35:15.634Z",
+      "updatedAt": "2026-12-02T13:35:15.634Z",
+      "idempotencyKey": "df65192d-b021-4467-9590-89f68e53e5cf"
+    }
+  },
+  "idempotencyIndex": {
+    "dd8b0f1f-11e8-4d6e-af7a-a33a3699f9c4:df65192d-b021-4467-9590-89f68e53e5cf": "MP-MX664KVM-305EEF03"
+  },
+  "emailAliases": {
+    "anthonyteslajnr@gmail.com": "dd8b0f1f-11e8-4d6e-af7a-a33a3699f9c4"
+  },
+  "processedSelarReceipts": {}
+}

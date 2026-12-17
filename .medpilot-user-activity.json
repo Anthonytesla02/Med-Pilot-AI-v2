@@ -1,0 +1,148 @@
+{
+  "users": {
+    "dd8b0f1f-11e8-4d6e-af7a-a33a3699f9c4": {
+      "userId": "dd8b0f1f-11e8-4d6e-af7a-a33a3699f9c4",
+      "email": "anthonyteslajnr@gmail.com",
+      "modules": {
+        "b212f56a-499e-4c37-b2a4-1fbc9ba95454": {
+          "moduleId": "b212f56a-499e-4c37-b2a4-1fbc9ba95454",
+          "moduleTitle": "Differential Diagnosis in Pharmacy",
+          "completedSubtopics": 3,
+          "subtopicCount": 97,
+          "completionPercent": 3,
+          "bestQuizScore": null,
+          "quizPassed": false,
+          "isPurchased": false,
+          "updatedAt": "2026-12-14T05:39:15.338Z"
+        },
+        "fbc7f617-2c5f-4990-b4d7-c784426454b3": {
+          "moduleId": "fbc7f617-2c5f-4990-b4d7-c784426454b3",
+          "moduleTitle": "Introduction to Pharmaceutical Care for Medicine Counter Assistants",
+          "completedSubtopics": 3,
+          "subtopicCount": 33,
+          "completionPercent": 9,
+          "bestQuizScore": 83,
+          "quizPassed": true,
+          "isPurchased": true,
+          "updatedAt": "2026-12-14T05:39:15.338Z"
+        },
+        "2fa0b15a-cde2-46f8-8555-ab4844a1be69": {
+          "moduleId": "2fa0b15a-cde2-46f8-8555-ab4844a1be69",
+          "moduleTitle": "Communication and Interpersonal Skills for Medicine Counter Assistants",
+          "completedSubtopics": 1,
+          "subtopicCount": 13,
+          "completionPercent": 8,
+          "bestQuizScore": null,
+          "quizPassed": false,
+          "isPurchased": true,
+          "updatedAt": "2026-12-14T05:39:15.338Z"
+        }
+      },
+      "testsCompleted": {
+        "7e4bbe93-52fe-4545-859b-0c2fae279974": {
+          "testId": "7e4bbe93-52fe-4545-859b-0c2fae279974",
+          "testTitle": "Comprehensive Pharmacy Licensure Mock Exam I — Clinical, Dispensing & STG",
+          "attempts": 1,
+          "bestScore": 11,
+          "lastScore": 11,
+          "completedAt": "2026-12-14T05:39:13.932Z",
+          "isPurchased": true
+        },
+        "cd1c8fbc-03a5-43da-b213-66d523c19134": {
+          "testId": "cd1c8fbc-03a5-43da-b213-66d523c19134",
+          "testTitle": "Common Cold: Clinical Practice Test",
+          "attempts": 1,
+          "bestScore": 90,
+          "lastScore": 90,
+          "completedAt": "2026-12-14T05:39:13.932Z",
+          "isPurchased": true
+        }
+      },
+      "updatedAt": "2026-12-14T05:39:16.145Z"
+    },
+    "76e26a72-3dc7-4b5d-b7cf-42d78f935fdc": {
+      "userId": "76e26a72-3dc7-4b5d-b7cf-42d78f935fdc",
+      "email": "tsikeabigail@gmail.com",
+      "modules": {},
+      "testsCompleted": {
+        "179c2398-ff8d-4a80-861a-3a9c354dd9a1": {
+          "testId": "179c2398-ff8d-4a80-861a-3a9c354dd9a1",
+          "testTitle": "Practice Test",
+          "attempts": 2,
+          "bestScore": 90,
+          "lastScore": 75,
+          "completedAt": "2026-12-15T11:44:38.538Z",
+          "isPurchased": true
+        },
+        "27d12c93-24e9-4eaa-9283-fbf05a2f055b": {
+          "testId": "27d12c93-24e9-4eaa-9283-fbf05a2f055b",
+          "testTitle": "Practice Test",
+          "attempts": 2,
+          "bestScore": 86,
+          "lastScore": 70,
+          "completedAt": "2026-12-15T11:44:38.538Z",
+          "isPurchased": true
+        },
+        "58ba15de-eced-4e29-8077-687f7b904075": {
+          "testId": "58ba15de-eced-4e29-8077-687f7b904075",
+          "testTitle": "Practice Test",
+          "attempts": 1,
+          "bestScore": 80,
+          "lastScore": 80,
+          "completedAt": "2026-12-15T11:44:38.538Z",
+          "isPurchased": true
+        },
+        "a0930cd3-b599-40bd-b7f1-891b456208e3": {
+          "testId": "a0930cd3-b599-40bd-b7f1-891b456208e3",
+          "testTitle": "Practice Test",
+          "attempts": 2,
+          "bestScore": 84,
+          "lastScore": 50,
+          "completedAt": "2026-12-15T11:44:38.538Z",
+          "isPurchased": true
+        },
+        "a2e1502a-8abc-46cb-b671-432ed502784e": {
+          "testId": "a2e1502a-8abc-46cb-b671-432ed502784e",
+          "testTitle": "Practice Test",
+          "attempts": 1,
+          "bestScore": 62,
+          "lastScore": 62,
+          "completedAt": "2026-12-15T11:44:38.538Z",
+          "isPurchased": true
+        },
+        "91928298-c55e-4a44-bf39-0e31582cb45e": {
+          "testId": "91928298-c55e-4a44-bf39-0e31582cb45e",
+          "testTitle": "Practice Test",
+          "attempts": 1,
+          "bestScore": 69,
+          "lastScore": 69,
+          "completedAt": "2026-12-15T11:44:38.538Z",
+          "isPurchased": true
+        },
+        "f0b3c852-5e0a-4737-8617-8b7b9b69292f": {
+          "testId": "f0b3c852-5e0a-4737-8617-8b7b9b69292f",
+          "testTitle": "Practice Test",
+          "attempts": 2,
+          "bestScore": 87,
+          "lastScore": 64,
+          "completedAt": "2026-12-15T11:44:38.538Z",
+          "isPurchased": true
+        },
+        "cd1c8fbc-03a5-43da-b213-66d523c19134": {
+          "testId": "cd1c8fbc-03a5-43da-b213-66d523c19134",
+          "testTitle": "Practice Test",
+          "attempts": 1,
+          "bestScore": 70,
+          "lastScore": 70,
+          "completedAt": "2026-12-15T11:44:38.538Z",
+          "isPurchased": true
+        }
+      },
+      "updatedAt": "2026-12-15T11:45:15.655Z"
+    }
+  },
+  "emailAliases": {
+    "anthonyteslajnr@gmail.com": "dd8b0f1f-11e8-4d6e-af7a-a33a3699f9c4",
+    "tsikeabigail@gmail.com": "76e26a72-3dc7-4b5d-b7cf-42d78f935fdc"
+  }
+}
