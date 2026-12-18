@@ -1,6 +1,6 @@
 import type { AdminPracticeTest, AdminPracticeTestQuestion } from '../types/medpilot';
-import { parsePracticeTestMarkdown } from './practiceTestParser';
-import { calculatePracticeTestCreditCost } from './testPricing';
+import { parsePracticeTestMarkdown } from './practiceTestParser.ts';
+import { calculatePracticeTestCreditCost } from './testPricing.ts';
 
 export const FAIRFIELD_TEST_ID = 'fairfield-college-mock-paper-6';
 export const FAIRFIELD_TEST_SOURCE_FILE = 'fairfield-college-mock-paper-6-pharmacy-practice_5c57633e.md';

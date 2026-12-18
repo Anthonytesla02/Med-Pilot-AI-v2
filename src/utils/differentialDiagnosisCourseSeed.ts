@@ -1,6 +1,6 @@
 import type { AdminLearningModule } from "../types/medpilot";
-import { parseMarkdownCourse } from "./moduleMarkdownParser";
-import { resolveEffectiveModuleCreditCost } from "./modulePricing";
+import { parseMarkdownCourse } from "./moduleMarkdownParser.ts";
+import { resolveEffectiveModuleCreditCost } from "./modulePricing.ts";
 
 export const DIFFERENTIAL_DIAGNOSIS_MODULE_ID = "seed-differential-diagnosis-ghana";
 export const DIFFERENTIAL_DIAGNOSIS_SOURCE_FILE =

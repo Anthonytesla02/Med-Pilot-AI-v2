@@ -1,6 +1,6 @@
 import type { AdminLearningModule } from "../types/medpilot";
-import { parseMarkdownCourse } from "./moduleMarkdownParser";
-import { resolveEffectiveModuleCreditCost } from "./modulePricing";
+import { parseMarkdownCourse } from "./moduleMarkdownParser.ts";
+import { resolveEffectiveModuleCreditCost } from "./modulePricing.ts";
 
 interface PharmacologyCourseSeedSpec {
   id: string;

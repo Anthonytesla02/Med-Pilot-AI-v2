@@ -149,14 +149,72 @@ import {
   type ReleaseNoticeRecord,
   type ReleaseNoticeStoreState,
 } from './src/utils/releaseNotices.ts';
+import { and, desc, eq } from 'drizzle-orm';
+import { db } from './src/db/index.ts';
+import { creditLedgerEntries, learningModulesCatalog } from './src/db/schema.ts';
+import {
+  PgHttpError,
+  assertAdminUser,
+  atomicSpendCreditsTx,
+  claimDailyStreakServerTx,
+  computeAuthoritativeBalanceInTx,
+  completeSubtopicPg,
+  deleteLearningModuleAdminPg,
+  deleteModulePricingOverridePg,
+  deletePharmacyCasePg,
+  deletePracticeTestAdminPg,
+  ensurePgStoresHydrated,
+  getAuthoritativeReputationBucketPg,
+  getLearningModuleDetailPg,
+  getModuleQuizPg,
+  getSecureTestDetailWithoutAnswersPg,
+  getSeededPracticeTestsSummaryPg,
+  listAllLearningModulesAdminPg,
+  listAllPracticeTestsAdminPg,
+  listLearningModulesForUserPg,
+  listPracticeTestHistoryPg,
+  listPracticeTestsForUserPg,
+  normalizePricingSourceKey as normalizeSourceKey,
+  normalizePricingTitleKey as normalizeTitleKey,
+  persistAdminUsersStorePg,
+  persistAnalyticsEventPg,
+  persistCasePoolStorePg,
+  persistFullSelarStorePg,
+  persistModulePricingOverridePg,
+  persistReleaseNoticeDismissalPg,
+  persistReleaseNoticePg,
+  persistReputationBucketPg,
+  persistSelarOrderPg,
+  persistUserActivityBucketPg,
+  purgeDeletedUserPg,
+  recordAtomicChatChargePg,
+  startPracticeTestAttemptTx,
+  submitModuleQuizPg,
+  submitPracticeTestAttemptTx,
+  unlockLearningModuleTx,
+  unlockPracticeTestTx,
+  upsertLearningModuleAdminPg,
+  upsertPracticeTestAdminPg,
+  checkUntimedQuestionTx,
+  type HydratableServerCaches,
+  type ServerModulePricingEntry,
+  type StoredReputationCache,
+} from './src/db/medpilotPgStore.ts';
+import { createAllGeneratedMediumUntimedTests } from './src/utils/generatedMediumTests.ts';
+import { normalizeTestDifficulty } from './src/utils/testPricing.ts';
 import type {
+  AdminLearningModule,
   AdminUserModuleProgress,
   AdminUserTestProgress,
   CaseDifficulty,
   ChatSourceCitation,
   ClinicalCaseGrading,
   ClinicalCaseRecord,
+  LearningTopic,
+  ModuleQuizQuestion,
   SelarPaymentOrder,
+  StreakCheckInLocation,
+  TestDifficulty,
 } from './src/types/medpilot.ts';
 
 function readCliArgValue(flag: string): string | undefined {
@@ -440,6 +498,102 @@ async function startServer(): Promise<void> {
     });
   });
 
+  const SEEDED_TEST_IDS = [
+    'med-medium-untimed-cardiorenal',
+    'med-medium-untimed-infectious',
+    'med-medium-untimed-endo-resp-gi',
+    'med-medium-untimed-paed-cns-otc',
+    'med-medium-untimed-calc-law',
+  ] as const;
+
+  let serverPricingCache: Record<string, ServerModulePricingEntry> = {};
+  let reputationStoreCache: StoredReputationCache = { buckets: {}, emailAliases: {} };
+  let selarStoreCache: SelarPaymentStoreState = createEmptySelarStore();
+  let creditLedgerCache: CreditLedgerStoreState = createEmptyCreditLedgerStore();
+  let adminUsersStoreCache: AdminUsersStoreState = createEmptyAdminUsersStore();
+  let userActivityStoreCache: UserActivityStoreState = createEmptyUserActivityStore();
+  let analyticsLedgerCache: AnalyticsLedgerStoreState = createEmptyAnalyticsLedgerStore();
+  let casePoolStoreCache: CasePoolStoreState = {
+    pool: buildSeededPoolCases(),
+    userStates: {},
+    emailAliases: {},
+    lastDailyDropDateKey: null,
+    lastDailyDropAt: null,
+  };
+  let releaseNoticeStoreCache: ReleaseNoticeStoreState = createEmptyReleaseNoticeStore();
+
+  const hydratableCaches: HydratableServerCaches = {
+    pricingCache: serverPricingCache,
+    reputationCache: reputationStoreCache,
+    selarCache: selarStoreCache,
+    creditLedgerCache,
+    adminUsersCache: adminUsersStoreCache,
+    userActivityCache: userActivityStoreCache,
+    analyticsLedgerCache,
+    casePoolCache: casePoolStoreCache,
+    releaseNoticeCache: releaseNoticeStoreCache,
+  };
+
+  function sendPgOrServerError(res: Response, err: unknown, fallbackMessage: string): void {
+    if (err instanceof PgHttpError) {
+      res.status(err.statusCode).json({
+        error: err.message,
+        code: err.code,
+        ...(err.details || {}),
+      });
+      return;
+    }
+    const msg = err instanceof Error ? err.message : String(err || fallbackMessage);
+    console.error(`[server] ${fallbackMessage}:`, err);
+    res.status(500).json({ error: msg || fallbackMessage });
+  }
+
+  async function computeServerBalanceFromPg(user: {
+    id: string;
+    email?: string | null;
+    remoteCredits: number;
+  }): Promise<{
+    verifiedPurchasedCredits: number;
+    serverSpentCredits: number;
+    creditDelta: number;
+    availableBalance: number;
+    availableBeforeLocalModule: number;
+  }> {
+    const bal = await db.transaction((tx) =>
+      computeAuthoritativeBalanceInTx(tx, {
+        userId: user.id,
+        email: user.email,
+        remoteCredits: user.remoteCredits,
+      }),
+    );
+    return {
+      ...bal,
+      availableBeforeLocalModule: bal.availableBalance,
+    };
+  }
+
+  app.use('/api', async (req: Request, res: Response, next) => {
+    if (req.path === '/health') {
+      next();
+      return;
+    }
+    try {
+      await ensurePgStoresHydrated(ROOT_DIR, hydratableCaches);
+      serverPricingCache = hydratableCaches.pricingCache;
+      reputationStoreCache = hydratableCaches.reputationCache;
+      selarStoreCache = hydratableCaches.selarCache;
+      creditLedgerCache = hydratableCaches.creditLedgerCache;
+      adminUsersStoreCache = hydratableCaches.adminUsersCache;
+      userActivityStoreCache = hydratableCaches.userActivityCache;
+      analyticsLedgerCache = hydratableCaches.analyticsLedgerCache;
+      casePoolStoreCache = hydratableCaches.casePoolCache;
+      releaseNoticeStoreCache = hydratableCaches.releaseNoticeCache;
+      next();
+    } catch (err) {
+      sendPgOrServerError(res, err, 'Database initialization failed.');
+    }
+  });
+
   app.post('/api/ai/generate-test-answers', async (req: Request, res: Response) => {
     const user = await authenticateMedPilotRequest(req);
     if (!user) {
@@ -538,7 +692,7 @@ async function startServer(): Promise<void> {
       const avoidTitlesRaw = Array.isArray(body.avoidTitles)
         ? body.avoidTitles.map((t) => String(t ?? '').trim()).filter(Boolean).slice(0, 120)
         : [];
-      const seededTests = await getSeededMediumUntimedTests();
+      const seededTests = createAllGeneratedMediumUntimedTests();
       const seededTitles = seededTests.map((t) => t.title);
       const avoidTitles = Array.from(new Set([...avoidTitlesRaw, ...seededTitles]));
 
@@ -1027,67 +1181,28 @@ async function startServer(): Promise<void> {
     }
   });
 
-  // Persistent module pricing & paid/free registry across browsers/sessions
-  const PRICING_STORE_PATH = path.resolve(ROOT_DIR, '.medpilot-module-pricing.json');
-
-  interface ServerModulePricingEntry {
-    isPaid: boolean;
-    creditCost: number;
-    difficulty: 'easy' | 'medium' | 'hard';
-    updatedAt: string;
-  }
-
-  function normalizeTitleKey(title?: unknown): string {
-    if (typeof title !== 'string') return '';
-    const cleaned = title
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, ' ')
-      .trim();
-    return cleaned ? `title:${cleaned}` : '';
-  }
-
-  function normalizeSourceKey(sourceFileName?: unknown): string {
-    if (typeof sourceFileName !== 'string') return '';
-    const cleaned = sourceFileName.trim().toLowerCase();
-    return cleaned ? `src:${cleaned}` : '';
-  }
-
-  function readServerModulePricing(): Record<string, ServerModulePricingEntry> {
-    try {
-      if (!fs.existsSync(PRICING_STORE_PATH)) return {};
-      const raw = fs.readFileSync(PRICING_STORE_PATH, 'utf8');
-      const parsed = JSON.parse(raw);
-      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-        ? (parsed as Record<string, ServerModulePricingEntry>)
-        : {};
-    } catch {
-      return {};
-    }
-  }
-
-  function writeServerModulePricing(data: Record<string, ServerModulePricingEntry>): void {
-    try {
-      const tmpPath = `${PRICING_STORE_PATH}.tmp`;
-      fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), 'utf8');
-      fs.renameSync(tmpPath, PRICING_STORE_PATH);
-    } catch {
-      try {
-        fs.writeFileSync(PRICING_STORE_PATH, JSON.stringify(data, null, 2), 'utf8');
-      } catch {
-        // Ignore read-only fs errors in restricted environments
-      }
-    }
-  }
-
-  const serverPricingCache: Record<string, ServerModulePricingEntry> = readServerModulePricing();
-
   app.get('/api/modules/pricing', (_req: Request, res: Response) => {
     res.json({ overrides: serverPricingCache });
   });
 
-  app.post('/api/modules/pricing', (req: Request, res: Response) => {
+  app.post('/api/modules/pricing', async (req: Request, res: Response) => {
+    const user = await authenticateMedPilotRequest(req, { fresh: true });
+    const guard = assertAdminUser(user);
+    if (!guard.allowed) {
+      res.status(guard.status).json({ error: guard.error });
+      return;
+    }
+    const adminUser = user!;
+
     const body = (req.body || {}) as Record<string, unknown>;
     const moduleId = typeof body.moduleId === 'string' ? body.moduleId.trim() : '';
+    const rawTitle = typeof body.title === 'string' ? body.title.trim() : '';
+    const rawSource = typeof body.sourceFileName === 'string' ? body.sourceFileName.trim() : '';
+    if (!moduleId && !rawTitle && !rawSource) {
+      res.status(400).json({ error: 'moduleId, title, or sourceFileName is required.' });
+      return;
+    }
+
     const isPaid = Boolean(body.isPaid);
     const rawDifficulty = typeof body.difficulty === 'string' ? body.difficulty.toLowerCase().trim() : 'medium';
     const difficulty: 'easy' | 'medium' | 'hard' =
@@ -1105,88 +1220,56 @@ async function startServer(): Promise<void> {
           : new Date().toISOString(),
     };
 
-    if (moduleId) {
-      serverPricingCache[`id:${moduleId}`] = entry;
-    }
-    const srcKey = normalizeSourceKey(body.sourceFileName);
-    if (srcKey) {
-      serverPricingCache[srcKey] = entry;
-    }
-    const titleKey = normalizeTitleKey(body.title);
-    if (titleKey) {
-      serverPricingCache[titleKey] = entry;
-    }
+    try {
+      await persistModulePricingOverridePg({
+        ...(moduleId ? { moduleId } : {}),
+        ...(rawTitle ? { title: rawTitle } : {}),
+        ...(rawSource ? { sourceFileName: rawSource } : {}),
+        entry,
+        updatedBy: adminUser.email || adminUser.id,
+      });
 
-    writeServerModulePricing(serverPricingCache);
-    res.json({ ok: true, entry, overrides: serverPricingCache });
+      if (moduleId) {
+        serverPricingCache[`id:${moduleId}`] = entry;
+      }
+      const srcKey = normalizeSourceKey(rawSource);
+      if (srcKey) {
+        serverPricingCache[srcKey] = entry;
+      }
+      const titleKey = normalizeTitleKey(rawTitle);
+      if (titleKey) {
+        serverPricingCache[titleKey] = entry;
+      }
+
+      res.json({ ok: true, entry, overrides: serverPricingCache });
+    } catch (err) {
+      sendPgOrServerError(res, err, 'Failed saving module pricing override.');
+    }
   });
 
-  app.delete('/api/modules/pricing/:moduleId', (req: Request, res: Response) => {
+  app.delete('/api/modules/pricing/:moduleId', async (req: Request, res: Response) => {
+    const user = await authenticateMedPilotRequest(req, { fresh: true });
+    const guard = assertAdminUser(user);
+    if (!guard.allowed) {
+      res.status(guard.status).json({ error: guard.error });
+      return;
+    }
+
     const moduleId = String(req.params.moduleId || '').trim();
-    if (moduleId) {
-      delete serverPricingCache[`id:${moduleId}`];
-      writeServerModulePricing(serverPricingCache);
+    if (!moduleId) {
+      res.status(400).json({ error: 'moduleId is required.' });
+      return;
     }
-    res.json({ ok: true });
+
+    try {
+      await deleteModulePricingOverridePg(moduleId);
+      delete serverPricingCache[`id:${moduleId}`];
+      res.json({ ok: true });
+    } catch (err) {
+      sendPgOrServerError(res, err, 'Failed deleting module pricing override.');
+    }
   });
 
-  // Persistent shared community pharmacy case pool & server-side credit ledger
-  const PHARMACY_CASES_STORE_PATH = path.resolve(ROOT_DIR, '.medpilot-pharmacy-cases.json');
-  const CREDIT_LEDGER_STORE_PATH = path.resolve(ROOT_DIR, '.medpilot-credit-ledger.json');
-
-  // Persistent daily streak & reputation points store across browsers/origins/rebuilds
-  const REPUTATION_STORE_PATH = path.resolve(ROOT_DIR, '.medpilot-reputation-streak.json');
-
-  interface StoredReputationFile {
-    buckets: Record<string, UserReputationBucket>;
-    emailAliases: Record<string, string>;
-  }
-
-  function readStoredReputationFile(): StoredReputationFile {
-    try {
-      if (!fs.existsSync(REPUTATION_STORE_PATH)) {
-        return { buckets: {}, emailAliases: {} };
-      }
-      const raw = fs.readFileSync(REPUTATION_STORE_PATH, 'utf8');
-      const parsed = JSON.parse(raw) as Partial<StoredReputationFile>;
-      return {
-        buckets:
-          parsed && parsed.buckets && typeof parsed.buckets === 'object' && !Array.isArray(parsed.buckets)
-            ? (parsed.buckets as Record<string, UserReputationBucket>)
-            : {},
-        emailAliases:
-          parsed &&
-          parsed.emailAliases &&
-          typeof parsed.emailAliases === 'object' &&
-          !Array.isArray(parsed.emailAliases)
-            ? (parsed.emailAliases as Record<string, string>)
-            : {},
-      };
-    } catch {
-      return { buckets: {}, emailAliases: {} };
-    }
-  }
-
-  function writeStoredReputationFile(data: StoredReputationFile): void {
-    const tmpPath = `${REPUTATION_STORE_PATH}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 7)}.tmp`;
-    try {
-      fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), 'utf8');
-      fs.renameSync(tmpPath, REPUTATION_STORE_PATH);
-    } catch {
-      try {
-        if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
-      } catch {
-        // Ignore cleanup failure
-      }
-      try {
-        fs.writeFileSync(REPUTATION_STORE_PATH, JSON.stringify(data, null, 2), 'utf8');
-      } catch {
-        // Ignore read-only fs errors
-      }
-    }
-  }
-
-  let reputationStoreCache: StoredReputationFile = readStoredReputationFile();
   const reputationMutexMap = new Map<string, Promise<unknown>>();
 
   function resolveMergedServerBucket(userIdRaw: unknown, emailRaw: unknown): {
@@ -1217,134 +1300,138 @@ async function startServer(): Promise<void> {
   }
 
   app.get('/api/reputation-streak', async (req: Request, res: Response) => {
-    const userId = req.query.userId;
-    const email = req.query.email;
-    const lockKey =
-      (typeof userId === 'string' && userId.trim()) ||
-      (typeof email === 'string' && email.trim().toLowerCase()) ||
-      'anon';
+    const user = await authenticateMedPilotRequest(req, { fresh: true, allowDeletedFlag: true });
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    if (user.isDeleted) {
+      res.status(403).json({
+        bucket: null,
+        code: 'ACCOUNT_DELETED',
+        error: 'This account has been deleted by an administrator.',
+      });
+      return;
+    }
 
-    const outcome = await runSerialized(reputationMutexMap, lockKey, async () => {
-      const { userKey, emailKey, merged } = resolveMergedServerBucket(userId, email);
-      if (!userKey && !emailKey) {
-        return { status: 200, body: { bucket: null } };
+    try {
+      const bucket = await getAuthoritativeReputationBucketPg({
+        userId: user.id,
+        email: user.email,
+      });
+      if (bucket && !isReputationBucketEmpty(bucket)) {
+        reputationStoreCache.buckets[user.id] = bucket;
+        if (user.email) {
+          reputationStoreCache.buckets[`email:${user.email}`] = bucket;
+          reputationStoreCache.emailAliases[user.email] = user.id;
+        }
       }
+      res.json({ bucket: bucket && !isReputationBucketEmpty(bucket) ? bucket : null });
+    } catch (err) {
+      sendPgOrServerError(res, err, 'Failed loading streak and reputation state.');
+    }
+  });
 
-      if (isUserDeletedInAdminStore(adminUsersStoreCache, userKey, emailKey)) {
-        return {
-          status: 403,
-          body: {
-            bucket: null,
-            code: 'ACCOUNT_DELETED',
-            error: 'This account has been deleted by an administrator.',
-          },
-        };
-      }
+  app.post('/api/reputation-streak/claim', async (req: Request, res: Response) => {
+    const user = await authenticateMedPilotRequest(req, { fresh: true, allowDeletedFlag: true });
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    if (user.isDeleted) {
+      res.status(403).json({
+        code: 'ACCOUNT_DELETED',
+        error: 'This account has been deleted by an administrator.',
+      });
+      return;
+    }
 
-      if (userKey && emailKey && !isReputationBucketEmpty(merged)) {
-        reputationStoreCache.buckets[userKey] = merged;
-        reputationStoreCache.emailAliases[emailKey] = userKey;
-        writeStoredReputationFile(reputationStoreCache);
-      }
+    const body = (req.body || {}) as { location?: Record<string, unknown> };
+    const rawLoc =
+      body.location && typeof body.location === 'object' ? body.location : {};
+    const now = new Date();
+    const fallbackDateKey = new Intl.DateTimeFormat('en-CA', {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(now);
+    const localDateKey =
+      typeof rawLoc.localDateKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(rawLoc.localDateKey)
+        ? rawLoc.localDateKey
+        : fallbackDateKey;
+    const location: StreakCheckInLocation = {
+      source: rawLoc.source === 'gps' ? 'gps' : 'timezone_fallback',
+      latitude:
+        typeof rawLoc.latitude === 'number' && Number.isFinite(rawLoc.latitude)
+          ? rawLoc.latitude
+          : null,
+      longitude:
+        typeof rawLoc.longitude === 'number' && Number.isFinite(rawLoc.longitude)
+          ? rawLoc.longitude
+          : null,
+      accuracyMeters:
+        typeof rawLoc.accuracyMeters === 'number' && Number.isFinite(rawLoc.accuracyMeters)
+          ? rawLoc.accuracyMeters
+          : null,
+      timezone: String(rawLoc.timezone || 'UTC').slice(0, 80),
+      locationLabel: String(rawLoc.locationLabel || 'Device check-in verified').slice(0, 160),
+      capturedAtIso: now.toISOString(),
+      localDateKey,
+      localTimeLabel: String(rawLoc.localTimeLabel || '').slice(0, 32),
+    };
 
-      return {
-        status: 200,
-        body: { bucket: isReputationBucketEmpty(merged) ? null : merged },
-      };
-    });
-
-    res.status(outcome.status).json(outcome.body);
+    try {
+      const outcome = await claimDailyStreakServerTx({
+        userId: user.id,
+        email: user.email,
+        location,
+        now,
+        reputationCache: reputationStoreCache,
+      });
+      res.json({ ok: true, ...outcome });
+    } catch (err) {
+      sendPgOrServerError(res, err, 'Failed claiming daily streak.');
+    }
   });
 
   app.post('/api/reputation-streak/sync', async (req: Request, res: Response) => {
-    const body = (req.body || {}) as {
-      userId?: unknown;
-      email?: unknown;
-      bucket?: unknown;
-    };
-    const lockKey =
-      (typeof body.userId === 'string' && body.userId.trim()) ||
-      (typeof body.email === 'string' && body.email.trim().toLowerCase()) ||
-      'anon';
+    const user = await authenticateMedPilotRequest(req, { fresh: true, allowDeletedFlag: true });
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    if (user.isDeleted) {
+      res.status(403).json({
+        code: 'ACCOUNT_DELETED',
+        error: 'This account has been deleted by an administrator.',
+      });
+      return;
+    }
 
-    const outcome = await runSerialized(reputationMutexMap, lockKey, async () => {
-      const { userKey, emailKey, merged: existingMerged } = resolveMergedServerBucket(
-        body.userId,
-        body.email,
-      );
-
-      if (!userKey && !emailKey) {
-        return { status: 400, body: { error: 'userId or email is required.' } };
-      }
-
-      if (isUserDeletedInAdminStore(adminUsersStoreCache, userKey, emailKey)) {
-        return {
-          status: 403,
-          body: {
-            code: 'ACCOUNT_DELETED',
-            error: 'This account has been deleted by an administrator.',
-          },
-        };
-      }
-
-      const incoming = normalizeReputationBucket(body.bucket);
-      const finalMerged = mergeReputationBuckets(existingMerged, incoming);
-
-      if (!isReputationBucketEmpty(finalMerged)) {
-        if (userKey) {
-          reputationStoreCache.buckets[userKey] = finalMerged;
+    try {
+      // Never accept client-supplied userId, email, or balance/streak inflation payloads.
+      // Return the server-authoritative Cloud SQL bucket strictly for the authenticated user.
+      const existing = await getAuthoritativeReputationBucketPg({
+        userId: user.id,
+        email: user.email,
+      });
+      const authoritativeBucket = existing ?? normalizeReputationBucket(null);
+      if (existing && !isReputationBucketEmpty(existing)) {
+        reputationStoreCache.buckets[user.id] = existing;
+        if (user.email) {
+          reputationStoreCache.buckets[`email:${user.email}`] = existing;
+          reputationStoreCache.emailAliases[user.email] = user.id;
         }
-        if (emailKey) {
-          reputationStoreCache.buckets[`email:${emailKey}`] = finalMerged;
-          if (userKey) {
-            reputationStoreCache.emailAliases[emailKey] = userKey;
-          }
-        }
-        writeStoredReputationFile(reputationStoreCache);
       }
-
-      return { status: 200, body: { ok: true, bucket: finalMerged } };
-    });
-
-    res.status(outcome.status).json(outcome.body);
+      res.json({ ok: true, bucket: authoritativeBucket });
+    } catch (err) {
+      sendPgOrServerError(res, err, 'Failed reading authoritative reputation state.');
+    }
   });
 
   // =========================================================================
   // Selar.co Payment Gateway (Test Sandbox & Live Selar Product Checkout + Webhook)
   // =========================================================================
-  const rawStorePathEnv = (process.env.SELAR_STORE_PATH || '').trim();
-  const candidateStorePath = rawStorePathEnv
-    ? path.resolve(ROOT_DIR, rawStorePathEnv)
-    : path.resolve(ROOT_DIR, '.medpilot-selar-payments.json');
-  const SELAR_STORE_PATH = candidateStorePath.startsWith(`${ROOT_DIR}${path.sep}`)
-    ? candidateStorePath
-    : path.resolve(ROOT_DIR, '.medpilot-selar-payments.json');
-
-  function readSelarStore(): SelarPaymentStoreState {
-    try {
-      if (!fs.existsSync(SELAR_STORE_PATH)) return createEmptySelarStore();
-      const raw = fs.readFileSync(SELAR_STORE_PATH, 'utf8');
-      return normalizeSelarStore(JSON.parse(raw));
-    } catch {
-      return createEmptySelarStore();
-    }
-  }
-
-  function writeSelarStore(data: SelarPaymentStoreState): void {
-    try {
-      const tmpPath = `${SELAR_STORE_PATH}.tmp`;
-      fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), 'utf8');
-      fs.renameSync(tmpPath, SELAR_STORE_PATH);
-    } catch {
-      try {
-        fs.writeFileSync(SELAR_STORE_PATH, JSON.stringify(data, null, 2), 'utf8');
-      } catch {
-        // Ignore read-only fs errors in restricted environments
-      }
-    }
-  }
-
-  let selarStoreCache: SelarPaymentStoreState = readSelarStore();
   const orderMutexMap = new Map<string, Promise<unknown>>();
   const userInitMutexMap = new Map<string, Promise<unknown>>();
   const userSyncMutexMap = new Map<string, Promise<unknown>>();
@@ -1368,137 +1455,9 @@ async function startServer(): Promise<void> {
   }
 
   const creditMutexMap = new Map<string, Promise<unknown>>();
-
-  const ADMIN_USERS_STORE_PATH = path.resolve(ROOT_DIR, '.medpilot-admin-users.json');
-  const USER_ACTIVITY_STORE_PATH = path.resolve(ROOT_DIR, '.medpilot-user-activity.json');
-  const ANALYTICS_STORE_PATH = path.resolve(ROOT_DIR, '.medpilot-analytics-events.json');
   const adminUsersMutex = new Map<string, Promise<unknown>>();
   const analyticsMutex = new Map<string, Promise<unknown>>();
-
-  function readAdminUsersStore(): AdminUsersStoreState {
-    try {
-      if (!fs.existsSync(ADMIN_USERS_STORE_PATH)) return createEmptyAdminUsersStore();
-      const raw = fs.readFileSync(ADMIN_USERS_STORE_PATH, 'utf8');
-      return normalizeAdminUsersStore(JSON.parse(raw));
-    } catch {
-      return createEmptyAdminUsersStore();
-    }
-  }
-
-  function writeAdminUsersStore(data: AdminUsersStoreState): void {
-    const tmpPath = `${ADMIN_USERS_STORE_PATH}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 7)}.tmp`;
-    try {
-      fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), 'utf8');
-      fs.renameSync(tmpPath, ADMIN_USERS_STORE_PATH);
-    } catch {
-      try {
-        if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
-      } catch {
-        // Ignore cleanup failure
-      }
-      try {
-        fs.writeFileSync(ADMIN_USERS_STORE_PATH, JSON.stringify(data, null, 2), 'utf8');
-      } catch {
-        // Ignore read-only fs errors
-      }
-    }
-  }
-
-  function readUserActivityStore(): UserActivityStoreState {
-    try {
-      if (!fs.existsSync(USER_ACTIVITY_STORE_PATH)) return createEmptyUserActivityStore();
-      const raw = fs.readFileSync(USER_ACTIVITY_STORE_PATH, 'utf8');
-      return normalizeUserActivityStore(JSON.parse(raw));
-    } catch {
-      return createEmptyUserActivityStore();
-    }
-  }
-
-  function writeUserActivityStore(data: UserActivityStoreState): void {
-    const tmpPath = `${USER_ACTIVITY_STORE_PATH}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 7)}.tmp`;
-    try {
-      fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), 'utf8');
-      fs.renameSync(tmpPath, USER_ACTIVITY_STORE_PATH);
-    } catch {
-      try {
-        if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
-      } catch {
-        // Ignore cleanup failure
-      }
-      try {
-        fs.writeFileSync(USER_ACTIVITY_STORE_PATH, JSON.stringify(data, null, 2), 'utf8');
-      } catch {
-        // Ignore read-only fs errors
-      }
-    }
-  }
-
-  function readAnalyticsLedgerStore(): AnalyticsLedgerStoreState {
-    try {
-      if (!fs.existsSync(ANALYTICS_STORE_PATH)) return createEmptyAnalyticsLedgerStore();
-      const raw = fs.readFileSync(ANALYTICS_STORE_PATH, 'utf8');
-      return normalizeAnalyticsLedgerStore(JSON.parse(raw));
-    } catch {
-      return createEmptyAnalyticsLedgerStore();
-    }
-  }
-
-  function writeAnalyticsLedgerStore(data: AnalyticsLedgerStoreState): void {
-    const tmpPath = `${ANALYTICS_STORE_PATH}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 7)}.tmp`;
-    try {
-      fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), 'utf8');
-      fs.renameSync(tmpPath, ANALYTICS_STORE_PATH);
-    } catch {
-      try {
-        if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
-      } catch {
-        // Ignore cleanup failure
-      }
-      try {
-        fs.writeFileSync(ANALYTICS_STORE_PATH, JSON.stringify(data, null, 2), 'utf8');
-      } catch {
-        // Ignore read-only fs errors
-      }
-    }
-  }
-
-  let adminUsersStoreCache: AdminUsersStoreState = readAdminUsersStore();
-  let userActivityStoreCache: UserActivityStoreState = readUserActivityStore();
-  let analyticsLedgerCache: AnalyticsLedgerStoreState = readAnalyticsLedgerStore();
-
-  const RELEASE_NOTICES_STORE_PATH = path.resolve(ROOT_DIR, '.medpilot-release-notices.json');
   const releaseNoticeMutex = new Map<string, Promise<unknown>>();
-
-  function readReleaseNoticesStore(): ReleaseNoticeStoreState {
-    try {
-      if (!fs.existsSync(RELEASE_NOTICES_STORE_PATH)) return createEmptyReleaseNoticeStore();
-      const raw = fs.readFileSync(RELEASE_NOTICES_STORE_PATH, 'utf8');
-      return normalizeReleaseNoticeStore(JSON.parse(raw));
-    } catch {
-      return createEmptyReleaseNoticeStore();
-    }
-  }
-
-  function writeReleaseNoticesStore(data: ReleaseNoticeStoreState): void {
-    const tmpPath = `${RELEASE_NOTICES_STORE_PATH}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 7)}.tmp`;
-    try {
-      fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), 'utf8');
-      fs.renameSync(tmpPath, RELEASE_NOTICES_STORE_PATH);
-    } catch {
-      try {
-        if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
-      } catch {
-        // Ignore cleanup failure
-      }
-      try {
-        fs.writeFileSync(RELEASE_NOTICES_STORE_PATH, JSON.stringify(data, null, 2), 'utf8');
-      } catch {
-        // Ignore read-only fs errors
-      }
-    }
-  }
-
-  let releaseNoticeStoreCache: ReleaseNoticeStoreState = readReleaseNoticesStore();
 
   interface ReleaseNoticeSseSubscriber {
     id: string;
@@ -1535,8 +1494,9 @@ async function startServer(): Promise<void> {
     return runSerialized(releaseNoticeMutex, 'global', async () => {
       const outcome = appendReleaseNotice(releaseNoticeStoreCache, input);
       if (outcome.created && outcome.notice) {
+        await persistReleaseNoticePg(outcome.notice);
         releaseNoticeStoreCache = outcome.store;
-        writeReleaseNoticesStore(releaseNoticeStoreCache);
+        hydratableCaches.releaseNoticeCache = releaseNoticeStoreCache;
         pushReleaseNoticeToSseClients(outcome.notice);
       }
       return { notice: outcome.notice, created: outcome.created };
@@ -1582,7 +1542,8 @@ async function startServer(): Promise<void> {
       });
       if (!recorded.deduped && recorded.recordedEvent) {
         analyticsLedgerCache = recorded.store;
-        writeAnalyticsLedgerStore(analyticsLedgerCache);
+        hydratableCaches.analyticsLedgerCache = analyticsLedgerCache;
+        await persistAnalyticsEventPg(recorded.recordedEvent);
       }
     });
 
@@ -1620,7 +1581,10 @@ async function startServer(): Promise<void> {
               },
             ],
           });
-          writeUserActivityStore(userActivityStoreCache);
+          hydratableCaches.userActivityCache = userActivityStoreCache;
+          if (userActivityStoreCache.users[params.user.id]) {
+            await persistUserActivityBucketPg(db, userActivityStoreCache.users[params.user.id]);
+          }
         } else if (
           (params.event === 'module_subtopic_completed' || params.event === 'module_quiz_submitted') &&
           typeof props.moduleId === 'string' &&
@@ -1668,7 +1632,10 @@ async function startServer(): Promise<void> {
               },
             ],
           });
-          writeUserActivityStore(userActivityStoreCache);
+          hydratableCaches.userActivityCache = userActivityStoreCache;
+          if (userActivityStoreCache.users[params.user.id]) {
+            await persistUserActivityBucketPg(db, userActivityStoreCache.users[params.user.id]);
+          }
         }
       });
     }
@@ -1860,7 +1827,8 @@ async function startServer(): Promise<void> {
             lastSeenAt: new Date().toISOString(),
             pendingConfirmation: false,
           });
-          writeAdminUsersStore(adminUsersStoreCache);
+          hydratableCaches.adminUsersCache = adminUsersStoreCache;
+          await persistAdminUsersStorePg(adminUsersStoreCache);
         });
       }
 
@@ -2124,7 +2092,8 @@ async function startServer(): Promise<void> {
             lastSeenAt: nowIso,
             pendingConfirmation: false,
           });
-          writeAdminUsersStore(adminUsersStoreCache);
+          hydratableCaches.adminUsersCache = adminUsersStoreCache;
+          await persistAdminUsersStorePg(adminUsersStoreCache);
         });
       }
 
@@ -2242,7 +2211,8 @@ async function startServer(): Promise<void> {
               lastSeenAt: new Date().toISOString(),
               pendingConfirmation: false,
             });
-            writeAdminUsersStore(adminUsersStoreCache);
+            hydratableCaches.adminUsersCache = adminUsersStoreCache;
+            await persistAdminUsersStorePg(adminUsersStoreCache);
           });
         }
       }
@@ -2376,7 +2346,8 @@ async function startServer(): Promise<void> {
               syncedToUpstream: true,
               upstreamSyncedAt: new Date().toISOString(),
             };
-            writeSelarStore(selarStoreCache);
+            hydratableCaches.selarCache = selarStoreCache;
+            await persistSelarOrderPg(selarStoreCache.orders[order.clientReference]);
           }
           return { synced: true, method: 'payments.selar.credit' };
         }
@@ -2409,7 +2380,8 @@ async function startServer(): Promise<void> {
             syncedToUpstream: true,
             upstreamSyncedAt: new Date().toISOString(),
           };
-          writeSelarStore(selarStoreCache);
+          hydratableCaches.selarCache = selarStoreCache;
+          await persistSelarOrderPg(selarStoreCache.orders[order.clientReference]);
         }
         return { synced: true, method: 'admin.users.update' };
       }
@@ -2581,13 +2553,13 @@ async function startServer(): Promise<void> {
     const { syncedCount } = await syncUnsyncedUserSelarOrdersToUpstream(user, token);
     const freshUser = syncedCount > 0 ? await authenticateMedPilotRequest(req, { fresh: true }) : user;
     const activeUser = freshUser ?? user;
-    const balance = computeServerBalanceForUser(activeUser);
+    const balance = await computeServerBalanceFromPg(activeUser);
     res.json({
       ok: true,
       syncedCount,
       remoteCredits: activeUser.remoteCredits,
       unsyncedPurchasedCredits: balance.verifiedPurchasedCredits,
-      availableCredits: balance.availableBeforeLocalModule,
+      availableCredits: balance.availableBalance,
     });
   });
 
@@ -2728,7 +2700,8 @@ async function startServer(): Promise<void> {
         if (user.email) {
           selarStoreCache.emailAliases[user.email] = user.id;
         }
-        writeSelarStore(selarStoreCache);
+        hydratableCaches.selarCache = selarStoreCache;
+        await persistSelarOrderPg(newOrder);
 
         return {
           reference: clientReference,
@@ -2856,7 +2829,8 @@ async function startServer(): Promise<void> {
           });
           const settled = applyVerifiedSelarSettlement(selarStoreCache, order.clientReference, decision);
           selarStoreCache = settled.store;
-          writeSelarStore(selarStoreCache);
+          hydratableCaches.selarCache = selarStoreCache;
+          await persistSelarOrderPg(settled.order);
           const totalPurchased = computeUserVerifiedPurchasedCredits(
             selarStoreCache,
             user.id,
@@ -3038,7 +3012,8 @@ async function startServer(): Promise<void> {
           let activeOrder = autoClaim.order;
           if (autoClaim.status === 'claimed') {
             selarStoreCache = autoClaim.store;
-            writeSelarStore(selarStoreCache);
+            hydratableCaches.selarCache = selarStoreCache;
+            await persistSelarOrderPg(activeOrder, selarOrderId);
             await syncSelarOrderToUpstreamLovable(activeOrder, {
               userBearerToken: getBearerTokenFromRequest(req),
             });
@@ -3146,7 +3121,8 @@ async function startServer(): Promise<void> {
           receiptNote,
         });
         selarStoreCache = claimed.store;
-        writeSelarStore(selarStoreCache);
+        hydratableCaches.selarCache = selarStoreCache;
+        await persistSelarOrderPg(claimed.order);
 
         const totalPurchased = computeUserVerifiedPurchasedCredits(
           selarStoreCache,
@@ -3251,7 +3227,8 @@ async function startServer(): Promise<void> {
             { verifiedBy: adminLabel },
           );
           selarStoreCache = settled.store;
-          writeSelarStore(selarStoreCache);
+          hydratableCaches.selarCache = selarStoreCache;
+          await persistSelarOrderPg(settled.order);
 
           return {
             statusCode: 200,
@@ -3315,7 +3292,8 @@ async function startServer(): Promise<void> {
           },
         );
         selarStoreCache = settled.store;
-        writeSelarStore(selarStoreCache);
+        hydratableCaches.selarCache = selarStoreCache;
+        await persistSelarOrderPg(settled.order, resolvedReceipt);
 
         await syncSelarOrderToUpstreamLovable(settled.order, {
           adminBearerToken: getBearerTokenFromRequest(req),
@@ -3447,7 +3425,8 @@ async function startServer(): Promise<void> {
           },
         );
         selarStoreCache = settled.store;
-        writeSelarStore(selarStoreCache);
+        hydratableCaches.selarCache = selarStoreCache;
+        await persistSelarOrderPg(settled.order, selarOrderId);
 
         await syncSelarOrderToUpstreamLovable(settled.order, {
           adminBearerToken: getBearerTokenFromRequest(req),
@@ -3557,7 +3536,8 @@ async function startServer(): Promise<void> {
         selarTransactionRef: testSelarId,
       });
       selarStoreCache = settled.store;
-      writeSelarStore(selarStoreCache);
+      hydratableCaches.selarCache = selarStoreCache;
+      await persistSelarOrderPg(settled.order, testSelarId);
 
       const totalPurchased = computeUserVerifiedPurchasedCredits(
         selarStoreCache,
@@ -3710,7 +3690,8 @@ async function startServer(): Promise<void> {
           },
         );
         selarStoreCache = settled.store;
-        writeSelarStore(selarStoreCache);
+        hydratableCaches.selarCache = selarStoreCache;
+        await persistSelarOrderPg(settled.order, parsedEvent.selarOrderId);
 
         if (settled.creditsAdded > 0) {
           await syncSelarOrderToUpstreamLovable(settled.order);
@@ -3938,7 +3919,11 @@ async function startServer(): Promise<void> {
         }
 
         selarStoreCache = nextStore;
-        writeSelarStore(selarStoreCache);
+        hydratableCaches.selarCache = selarStoreCache;
+        await persistSelarOrderPg(settled.order, parsed.selarOrderId);
+        if (settled.creditsAdded > 0 && parsed.gmailMessageKey) {
+          await persistSelarOrderPg(settled.order, parsed.gmailMessageKey);
+        }
 
         if (settled.creditsAdded > 0) {
           await syncSelarOrderToUpstreamLovable(settled.order);
@@ -3971,181 +3956,8 @@ async function startServer(): Promise<void> {
   });
 
   // =========================================================================
-  // Server-Side Credit Ledger, Chat Charging & Shared Case Pool (Daily 10am + 24h Rotation)
+  // Server-Side Credit Ledger, Chat Charging & Shared Case Pool (PostgreSQL Backed)
   // =========================================================================
-  function readCreditLedger(): CreditLedgerStoreState {
-    try {
-      if (!fs.existsSync(CREDIT_LEDGER_STORE_PATH)) return createEmptyCreditLedgerStore();
-      const raw = fs.readFileSync(CREDIT_LEDGER_STORE_PATH, 'utf8');
-      return normalizeCreditLedgerStore(JSON.parse(raw));
-    } catch {
-      return createEmptyCreditLedgerStore();
-    }
-  }
-
-  function writeCreditLedger(data: CreditLedgerStoreState): void {
-    try {
-      const tmpPath = `${CREDIT_LEDGER_STORE_PATH}.tmp`;
-      fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), 'utf8');
-      fs.renameSync(tmpPath, CREDIT_LEDGER_STORE_PATH);
-    } catch {
-      try {
-        fs.writeFileSync(CREDIT_LEDGER_STORE_PATH, JSON.stringify(data, null, 2), 'utf8');
-      } catch {
-        // Ignore read-only fs errors
-      }
-    }
-  }
-
-  let creditLedgerCache: CreditLedgerStoreState = readCreditLedger();
-
-  function readCasePoolStore(): CasePoolStoreState {
-    const seeded = buildSeededPoolCases();
-    try {
-      if (!fs.existsSync(PHARMACY_CASES_STORE_PATH)) {
-        const fresh: CasePoolStoreState = {
-          pool: seeded,
-          userStates: {},
-          emailAliases: {},
-          lastDailyDropDateKey: null,
-          lastDailyDropAt: null,
-        };
-        writeCasePoolStore(fresh);
-        return fresh;
-      }
-
-      const raw = fs.readFileSync(PHARMACY_CASES_STORE_PATH, 'utf8');
-      const parsed = JSON.parse(raw) as Record<string, unknown>;
-
-      // Migrate legacy user-bucketed map format if present
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && !Array.isArray(parsed.pool)) {
-        const migratedPool: PoolCaseEntry[] = [...seeded];
-        const seenIds = new Set(migratedPool.map((c) => c.id));
-        const userStates: Record<string, Record<string, UserCaseVisibilityState>> = {};
-
-        for (const [bucket, items] of Object.entries(parsed)) {
-          if (!Array.isArray(items)) continue;
-          const bucketState: Record<string, UserCaseVisibilityState> = {};
-          for (const rawItem of items) {
-            if (!rawItem || typeof rawItem !== 'object') continue;
-            const rec = rawItem as Record<string, unknown>;
-            const id = typeof rec.id === 'string' ? rec.id : '';
-            if (!id) continue;
-            if (!seenIds.has(id)) {
-              seenIds.add(id);
-              const rawKey = (rec.answerKey || {}) as Record<string, unknown>;
-              migratedPool.push({
-                id,
-                difficulty: normalizeCaseDifficultyValue(rec.difficulty),
-                topic: String(rec.topic ?? 'Community Pharmacy'),
-                title: String(rec.title ?? 'Community Pharmacy Case'),
-                case: (rec.case ?? {}) as PoolCaseEntry['case'],
-                citations: Array.isArray(rec.citations) ? (rec.citations as PoolCaseEntry['citations']) : [],
-                created_at:
-                  typeof rec.created_at === 'string' ? rec.created_at : new Date().toISOString(),
-                releasedAt:
-                  typeof rec.created_at === 'string' ? rec.created_at : new Date().toISOString(),
-                createdBy: 'admin',
-                createdByUserId: bucket,
-                answerKey: {
-                  expectedDiagnosis: String(rawKey.expectedDiagnosis ?? rec.title ?? ''),
-                  expectedDisposition: String(rawKey.expectedDisposition ?? ''),
-                  expectedTreatment: Array.isArray(rawKey.expectedTreatment)
-                    ? rawKey.expectedTreatment.map(String)
-                    : [],
-                  keyReasoningPoints: Array.isArray(rawKey.keyReasoningPoints)
-                    ? rawKey.keyReasoningPoints.map(String)
-                    : [],
-                },
-              });
-            }
-            const attempts = Array.isArray(rec.attempts)
-              ? (rec.attempts as UserCaseVisibilityState['attempts'])
-              : [];
-            bucketState[id] = {
-              appearedAt:
-                typeof rec.created_at === 'string' ? rec.created_at : new Date().toISOString(),
-              cycle: 0,
-              unlocked: true,
-              unlockedAt:
-                typeof rec.created_at === 'string' ? rec.created_at : new Date().toISOString(),
-              solved: attempts.length > 0,
-              solvedAt: attempts[0]?.created_at ?? null,
-              attempts,
-            };
-          }
-          userStates[bucket] = bucketState;
-        }
-
-        const migrated: CasePoolStoreState = {
-          pool: migratedPool,
-          userStates,
-          emailAliases: {},
-          lastDailyDropDateKey: null,
-          lastDailyDropAt: null,
-        };
-        writeCasePoolStore(migrated);
-        return migrated;
-      }
-
-      const poolRaw = Array.isArray(parsed?.pool) ? (parsed.pool as PoolCaseEntry[]) : [];
-      const seen = new Set(poolRaw.map((c) => c.id));
-      const mergedPool = [...poolRaw];
-      let addedSeeded = false;
-      for (const s of seeded) {
-        if (!seen.has(s.id)) {
-          mergedPool.push(s);
-          addedSeeded = true;
-        }
-      }
-
-      const loaded: CasePoolStoreState = {
-        pool: mergedPool,
-        userStates:
-          parsed?.userStates && typeof parsed.userStates === 'object' && !Array.isArray(parsed.userStates)
-            ? (parsed.userStates as Record<string, Record<string, UserCaseVisibilityState>>)
-            : {},
-        emailAliases:
-          parsed?.emailAliases &&
-          typeof parsed.emailAliases === 'object' &&
-          !Array.isArray(parsed.emailAliases)
-            ? (parsed.emailAliases as Record<string, string>)
-            : {},
-        lastDailyDropDateKey:
-          typeof parsed?.lastDailyDropDateKey === 'string' ? parsed.lastDailyDropDateKey : null,
-        lastDailyDropAt:
-          typeof parsed?.lastDailyDropAt === 'string' ? parsed.lastDailyDropAt : null,
-      };
-      if (addedSeeded) {
-        writeCasePoolStore(loaded);
-      }
-      return loaded;
-    } catch {
-      return {
-        pool: seeded,
-        userStates: {},
-        emailAliases: {},
-        lastDailyDropDateKey: null,
-        lastDailyDropAt: null,
-      };
-    }
-  }
-
-  function writeCasePoolStore(store: CasePoolStoreState): void {
-    try {
-      const tmpPath = `${PHARMACY_CASES_STORE_PATH}.tmp`;
-      fs.writeFileSync(tmpPath, JSON.stringify(store, null, 2), 'utf8');
-      fs.renameSync(tmpPath, PHARMACY_CASES_STORE_PATH);
-    } catch {
-      try {
-        fs.writeFileSync(PHARMACY_CASES_STORE_PATH, JSON.stringify(store, null, 2), 'utf8');
-      } catch {
-        // Ignore read-only fs errors
-      }
-    }
-  }
-
-  let casePoolStoreCache: CasePoolStoreState = readCasePoolStore();
 
   interface StgPassageResult {
     documentTitle: string;
@@ -4798,13 +4610,15 @@ async function startServer(): Promise<void> {
   let dailyDropInFlight = false;
   async function ensureDaily10AmCaseDrop(): Promise<void> {
     if (dailyDropInFlight) return;
-    const boundary = getLatestDailyDropBoundary(new Date());
-    if (!boundary.isAfterTodayDrop || casePoolStoreCache.lastDailyDropDateKey === boundary.dateKey) {
-      return;
-    }
-
     dailyDropInFlight = true;
     try {
+      await ensurePgStoresHydrated(ROOT_DIR, hydratableCaches);
+      casePoolStoreCache = hydratableCaches.casePoolCache;
+      const boundary = getLatestDailyDropBoundary(new Date());
+      if (!boundary.isAfterTodayDrop || casePoolStoreCache.lastDailyDropDateKey === boundary.dateKey) {
+        return;
+      }
+
       casePoolStoreCache.lastDailyDropDateKey = boundary.dateKey;
       casePoolStoreCache.lastDailyDropAt = new Date().toISOString();
 
@@ -4825,16 +4639,15 @@ async function startServer(): Promise<void> {
           }
         }
       }
-      writeCasePoolStore(casePoolStoreCache);
+      hydratableCaches.casePoolCache = casePoolStoreCache;
+      await persistCasePoolStorePg(casePoolStoreCache);
+    } catch (err) {
+      console.error('[daily-drop] Failed persisting daily case drop:', err);
     } finally {
       dailyDropInFlight = false;
     }
   }
 
-  const startupDropTimer = setTimeout(() => {
-    void ensureDaily10AmCaseDrop();
-  }, 5_000);
-  startupDropTimer.unref();
   const dailyDropTimer = setInterval(() => {
     void ensureDaily10AmCaseDrop();
   }, 60_000);
@@ -4848,33 +4661,6 @@ async function startServer(): Promise<void> {
       casePoolStoreCache.userStates[user.id] = {};
     }
     return casePoolStoreCache.userStates[user.id];
-  }
-
-  function computeServerBalanceForUser(user: VerifiedAuthUser): {
-    verifiedPurchasedCredits: number;
-    serverSpentCredits: number;
-    creditDelta: number;
-    availableBeforeLocalModule: number;
-  } {
-    const verifiedPurchasedCredits = computeUserVerifiedPurchasedCredits(
-      selarStoreCache,
-      user.id,
-      user.email,
-    );
-    const serverSpentCredits = computeUserServerSpentCredits(creditLedgerCache, user.id);
-    const override = getUserProfileOverride(adminUsersStoreCache, user.id, user.email);
-    const creditDelta = override?.creditDelta ?? 0;
-    const base = computeEffectiveCreditBalance({
-      remoteCredits: user.remoteCredits,
-      verifiedPurchasedCredits,
-      serverSpentCredits,
-    });
-    return {
-      verifiedPurchasedCredits,
-      serverSpentCredits,
-      creditDelta,
-      availableBeforeLocalModule: Math.max(0, base + creditDelta),
-    };
   }
 
   function buildVisibleAndSolvedListsForUser(user: VerifiedAuthUser): {
@@ -4982,109 +4768,1151 @@ async function startServer(): Promise<void> {
       return;
     }
 
-    const { syncedCount } = await syncUnsyncedUserSelarOrdersToUpstream(
-      user,
-      getBearerTokenFromRequest(req),
-    );
-    const activeUser =
-      syncedCount > 0
-        ? (await authenticateMedPilotRequest(req, { fresh: true, allowDeletedFlag: true })) ?? user
-        : user;
+    try {
+      const { syncedCount } = await syncUnsyncedUserSelarOrdersToUpstream(
+        user,
+        getBearerTokenFromRequest(req),
+      );
+      const activeUser =
+        syncedCount > 0
+          ? (await authenticateMedPilotRequest(req, { fresh: true, allowDeletedFlag: true })) ?? user
+          : user;
 
-    const { verifiedPurchasedCredits, serverSpentCredits, creditDelta, availableBeforeLocalModule } =
-      computeServerBalanceForUser(activeUser);
-    const override = getUserProfileOverride(adminUsersStoreCache, activeUser.id, activeUser.email);
-    const transactions = listUserServerCreditTransactions(creditLedgerCache, activeUser.id);
+      const { verifiedPurchasedCredits, serverSpentCredits, creditDelta, availableBalance } =
+        await computeServerBalanceFromPg(activeUser);
+      const override = getUserProfileOverride(adminUsersStoreCache, activeUser.id, activeUser.email);
+      const pgEntries = await db
+        .select()
+        .from(creditLedgerEntries)
+        .where(eq(creditLedgerEntries.userId, activeUser.id))
+        .orderBy(desc(creditLedgerEntries.createdAt));
 
-    res.json({
-      remoteCredits: activeUser.remoteCredits,
-      verifiedPurchasedCredits,
-      serverSpentCredits,
-      creditDelta,
-      availableBeforeLocalModule,
-      transactions,
-      costs: DEFAULT_CREDIT_COSTS,
-      deleted: false,
-      profileOverrides: override
-        ? {
-            email: override.email ?? null,
-            fullName: override.fullName ?? null,
-            displayName: override.displayName ?? null,
-            avatarUrl: override.avatarUrl ?? null,
-            schoolName: override.schoolName ?? null,
-            customSchoolName: override.customSchoolName ?? null,
-            leaderboardOptIn:
-              override.leaderboardOptIn !== undefined ? override.leaderboardOptIn : null,
-            roles: override.roles ?? null,
-          }
-        : null,
-    });
+      const transactions = pgEntries.map((row) => ({
+        id: row.id,
+        type: 'debit' as const,
+        amount: -Math.abs(row.amount),
+        description: row.description,
+        created_at: row.createdAt ? row.createdAt.toISOString() : new Date().toISOString(),
+        source: 'server' as const,
+      }));
+
+      res.json({
+        remoteCredits: activeUser.remoteCredits,
+        verifiedPurchasedCredits,
+        serverSpentCredits,
+        creditDelta,
+        availableBalance,
+        availableBeforeLocalModule: availableBalance,
+        transactions,
+        costs: DEFAULT_CREDIT_COSTS,
+        deleted: false,
+        profileOverrides: override
+          ? {
+              email: override.email ?? null,
+              fullName: override.fullName ?? null,
+              displayName: override.displayName ?? null,
+              avatarUrl: override.avatarUrl ?? null,
+              schoolName: override.schoolName ?? null,
+              customSchoolName: override.customSchoolName ?? null,
+              leaderboardOptIn:
+                override.leaderboardOptIn !== undefined ? override.leaderboardOptIn : null,
+              roles: override.roles ?? null,
+            }
+          : null,
+      });
+    } catch (err) {
+      sendPgOrServerError(res, err, 'Failed loading credit ledger.');
+    }
   });
 
   // =========================================================================
-  // Seeded Medium Untimed Practice Tests (5 Tests × 50 Qs = 250 Questions)
+  // Practice Tests & Server-Authoritative Grading / Paywalls (PostgreSQL)
   // =========================================================================
-  let seededMediumTestsPromise: Promise<AdminPracticeTest[]> | null = null;
-  function getSeededMediumUntimedTests(): Promise<AdminPracticeTest[]> {
-    if (!seededMediumTestsPromise) {
-      seededMediumTestsPromise = import('./src/utils/generatedMediumTests.ts').then((mod) =>
-        mod.createAllGeneratedMediumUntimedTests(),
-      );
+  app.get('/api/tests/seeded', async (req: Request, res: Response) => {
+    const user = await authenticateMedPilotRequest(req);
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
     }
-    return seededMediumTestsPromise;
-  }
-
-  app.get('/api/tests/seeded', async (_req: Request, res: Response) => {
-    const seededTests = await getSeededMediumUntimedTests();
-    res.json({
-      tests: seededTests.map((t) => ({
-        id: t.id,
-        title: t.title,
-        description: t.description,
-        is_timed: t.isTimed,
-        time_limit_minutes: t.isTimed ? t.timeLimitMinutes : null,
-        difficulty: t.difficulty,
-        isPaid: t.isPaid,
-        creditCost: t.creditCost,
-        isPurchased: !t.isPaid,
-        questionCount: t.questions.length,
-      })),
-    });
+    try {
+      const tests = await getSeededPracticeTestsSummaryPg({
+        seededIds: SEEDED_TEST_IDS,
+        userId: user.id,
+        isAdmin: user.isAdmin,
+      });
+      res.json({ tests });
+    } catch (err) {
+      sendPgOrServerError(res, err, 'Failed loading seeded practice tests.');
+    }
   });
 
   app.get('/api/tests/seeded/:testId', async (req: Request, res: Response) => {
-    const testId = String(req.params.testId || '').trim();
-    const seededTests = await getSeededMediumUntimedTests();
-    const found = seededTests.find((t) => t.id === testId);
-    if (!found) {
-      res.status(404).json({ error: 'Practice test not found.' });
+    const user = await authenticateMedPilotRequest(req);
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required.' });
       return;
     }
-    res.json({
-      test: {
-        id: found.id,
-        title: found.title,
-        description: found.description,
-        is_timed: found.isTimed,
-        time_limit_minutes: found.isTimed ? found.timeLimitMinutes : null,
-        difficulty: found.difficulty,
-        isPaid: found.isPaid,
-        creditCost: found.creditCost,
-        isPurchased: !found.isPaid,
-        questionCount: found.questions.length,
-      },
-      questions: found.questions.map((q) => ({
-        id: q.id,
-        question: q.question,
-        options: q.options,
-        ...(!found.isTimed
+    const testId = String(req.params.testId || '').trim();
+    try {
+      const detail = await getSecureTestDetailWithoutAnswersPg({
+        testId,
+        userId: user.id,
+        isAdmin: user.isAdmin,
+      });
+      res.json(detail);
+    } catch (err) {
+      sendPgOrServerError(res, err, 'Failed loading practice test details.');
+    }
+  });
+
+  app.get('/api/tests/catalog', async (req: Request, res: Response) => {
+    const user = await authenticateMedPilotRequest(req);
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    try {
+      const tests = await listPracticeTestsForUserPg({
+        userId: user.id,
+        isAdmin: user.isAdmin,
+      });
+      res.json({ tests });
+    } catch (err) {
+      sendPgOrServerError(res, err, 'Failed loading practice tests catalog.');
+    }
+  });
+
+  app.get('/api/tests/history', async (req: Request, res: Response) => {
+    const user = await authenticateMedPilotRequest(req);
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const testId = typeof req.query.testId === 'string' ? req.query.testId.trim() : undefined;
+    const rawLimit = Number(req.query.limit ?? 20);
+    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(100, Math.floor(rawLimit))) : 20;
+    try {
+      const attempts = await listPracticeTestHistoryPg({
+        userId: user.id,
+        ...(testId ? { testId } : {}),
+        limit,
+      });
+      res.json({ attempts });
+    } catch (err) {
+      sendPgOrServerError(res, err, 'Failed loading practice test history.');
+    }
+  });
+
+  app.post('/api/tests/:testId/unlock', async (req: Request, res: Response) => {
+    const user = await authenticateMedPilotRequest(req, { fresh: true });
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const testId = String(req.params.testId || '').trim();
+    try {
+      const outcome = await unlockPracticeTestTx({
+        testId,
+        userId: user.id,
+        email: user.email,
+        remoteCredits: user.remoteCredits,
+        isAdmin: user.isAdmin,
+        creditLedgerCache,
+      });
+      if (outcome.creditsSpent > 0) {
+        void trackServerAnalyticsEvent({
+          event: 'test_unlocked',
+          user,
+          properties: {
+            testId: outcome.test.id,
+            testTitle: outcome.test.title,
+            difficulty: outcome.test.difficulty,
+            creditsSpent: outcome.creditsSpent,
+          },
+        });
+      }
+      res.json({ ok: true, ...outcome });
+    } catch (err) {
+      sendPgOrServerError(res, err, 'Failed unlocking practice test.');
+    }
+  });
+
+  app.post('/api/tests/:testId/start', async (req: Request, res: Response) => {
+    const user = await authenticateMedPilotRequest(req);
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const testId = String(req.params.testId || '').trim();
+    try {
+      const attempt = await startPracticeTestAttemptTx({
+        testId,
+        userId: user.id,
+        isAdmin: user.isAdmin,
+      });
+      void trackServerAnalyticsEvent({
+        event: 'test_started',
+        user,
+        properties: {
+          attemptId: attempt.attemptId,
+          testId: attempt.test?.id ?? testId,
+          testTitle: attempt.test?.title ?? 'Practice Test',
+          difficulty: attempt.test?.difficulty ?? 'medium',
+          isPaid: Boolean(attempt.test?.isPaid),
+          isTimed: Boolean(attempt.test?.is_timed),
+        },
+      });
+      res.json(attempt);
+    } catch (err) {
+      sendPgOrServerError(res, err, 'Failed starting practice test attempt.');
+    }
+  });
+
+  app.post('/api/tests/attempts/:attemptId/check-question', async (req: Request, res: Response) => {
+    const user = await authenticateMedPilotRequest(req);
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const attemptId = String(req.params.attemptId || '').trim();
+    const body = (req.body || {}) as { questionId?: unknown; selectedIndex?: unknown };
+    const questionId = typeof body.questionId === 'string' ? body.questionId.trim() : '';
+    const selectedIndex = Number(body.selectedIndex);
+    if (!questionId || !Number.isInteger(selectedIndex)) {
+      res.status(400).json({ error: 'questionId and integer selectedIndex are required.' });
+      return;
+    }
+    try {
+      const result = await checkUntimedQuestionTx({
+        attemptId,
+        userId: user.id,
+        questionId,
+        selectedIndex,
+      });
+      res.json(result);
+    } catch (err) {
+      sendPgOrServerError(res, err, 'Failed checking answer.');
+    }
+  });
+
+  app.post('/api/tests/attempts/:attemptId/submit', async (req: Request, res: Response) => {
+    const user = await authenticateMedPilotRequest(req);
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const attemptId = String(req.params.attemptId || '').trim();
+    const body = (req.body || {}) as {
+      answers?: Array<{ questionId?: unknown; selectedIndex?: unknown }>;
+      timeTakenSeconds?: unknown;
+    };
+    const rawAnswers = Array.isArray(body.answers) ? body.answers : [];
+    const answers = rawAnswers
+      .filter((a) => a && typeof a.questionId === 'string' && a.questionId.trim())
+      .map((a) => ({
+        questionId: String(a.questionId).trim(),
+        selectedIndex:
+          typeof a.selectedIndex === 'number' && Number.isInteger(a.selectedIndex)
+            ? a.selectedIndex
+            : null,
+      }));
+    const timeTakenSeconds =
+      typeof body.timeTakenSeconds === 'number' && Number.isFinite(body.timeTakenSeconds)
+        ? Math.max(0, Math.floor(body.timeTakenSeconds))
+        : null;
+
+    try {
+      const result = await submitPracticeTestAttemptTx({
+        attemptId,
+        userId: user.id,
+        email: user.email,
+        answers,
+        timeTakenSeconds,
+        reputationCache: reputationStoreCache,
+        userActivityCache: userActivityStoreCache,
+      });
+      void trackServerAnalyticsEvent({
+        id: `test-sub-${attemptId}`,
+        event: 'test_completed',
+        user,
+        properties: {
+          attemptId,
+          testId: result.attempt.testId,
+          testTitle: result.attempt.testTitle,
+          score: result.summary.percentage,
+          correctCount: result.summary.correctCount,
+          totalQuestions: result.summary.totalQuestions,
+        },
+      });
+      res.json(result);
+    } catch (err) {
+      sendPgOrServerError(res, err, 'Failed submitting practice test attempt.');
+    }
+  });
+
+  app.get('/api/admin/tests', async (req: Request, res: Response) => {
+    const user = await authenticateMedPilotRequest(req, { fresh: true });
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const guard = assertAdminUser(user);
+    if (!guard.allowed) {
+      res.status(guard.status).json({ error: guard.error });
+      return;
+    }
+    try {
+      const tests = await listAllPracticeTestsAdminPg();
+      res.json({ tests });
+    } catch (err) {
+      sendPgOrServerError(res, err, 'Failed listing admin practice tests.');
+    }
+  });
+
+  app.post('/api/admin/tests', async (req: Request, res: Response) => {
+    const user = await authenticateMedPilotRequest(req, { fresh: true });
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const guard = assertAdminUser(user);
+    if (!guard.allowed) {
+      res.status(guard.status).json({ error: guard.error });
+      return;
+    }
+    try {
+      const body = (req.body || {}) as Record<string, unknown>;
+      const title = typeof body.title === 'string' ? body.title.trim() : '';
+      if (!title) {
+        res.status(400).json({ error: 'Practice test title is required.' });
+        return;
+      }
+      const saved = await upsertPracticeTestAdminPg({
+        id: typeof body.id === 'string' ? body.id.trim() : undefined,
+        title,
+        description: typeof body.description === 'string' ? body.description : '',
+        sourceFileName:
+          typeof body.sourceFileName === 'string' ? body.sourceFileName : null,
+        difficulty: normalizeTestDifficulty(body.difficulty),
+        isPaid: Boolean(body.isPaid),
+        creditCost:
+          typeof body.creditCost === 'number' ? body.creditCost : undefined,
+        isTimed: Boolean(body.isTimed ?? body.is_timed),
+        timeLimitMinutes:
+          typeof body.timeLimitMinutes === 'number'
+            ? body.timeLimitMinutes
+            : typeof body.time_limit_minutes === 'number'
+            ? body.time_limit_minutes
+            : null,
+        isPublished:
+          body.isPublished !== undefined ? Boolean(body.isPublished) : true,
+        questions: Array.isArray(body.questions)
+          ? (body.questions as AdminPracticeTest['questions'])
+          : [],
+      });
+
+      if (saved.test.isPublished && !saved.wasPublishedBefore) {
+        await emitAndPersistReleaseNotice({
+          kind: 'test',
+          itemId: saved.test.id,
+          title: saved.test.title,
+          description: saved.test.description || null,
+          difficulty: saved.test.difficulty,
+          questionCount: saved.test.questionCount,
+          isPaid: Boolean(saved.test.isPaid),
+          creditCost: saved.test.creditCost ?? 0,
+          publishedById: user.id,
+          publishedByName: user.fullName || user.email,
+        });
+      }
+
+      res.json({ ok: true, test: saved.test });
+    } catch (err) {
+      sendPgOrServerError(res, err, 'Failed saving practice test.');
+    }
+  });
+
+  app.patch('/api/admin/tests/:testId', async (req: Request, res: Response) => {
+    const user = await authenticateMedPilotRequest(req, { fresh: true });
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const guard = assertAdminUser(user);
+    if (!guard.allowed) {
+      res.status(guard.status).json({ error: guard.error });
+      return;
+    }
+    try {
+      const testId = String(req.params.testId || '').trim();
+      const body = (req.body || {}) as Record<string, unknown>;
+      const saved = await upsertPracticeTestAdminPg({
+        id: testId,
+        ...(typeof body.title === 'string' ? { title: body.title.trim() } : { title: undefined as unknown as string }),
+        ...(typeof body.description === 'string' ? { description: body.description } : {}),
+        ...(body.sourceFileName !== undefined
+          ? { sourceFileName: typeof body.sourceFileName === 'string' ? body.sourceFileName : null }
+          : {}),
+        ...(body.difficulty !== undefined
+          ? { difficulty: normalizeTestDifficulty(body.difficulty) }
+          : {}),
+        ...(body.isPaid !== undefined ? { isPaid: Boolean(body.isPaid) } : {}),
+        ...(typeof body.creditCost === 'number' ? { creditCost: body.creditCost } : {}),
+        ...(body.isTimed !== undefined || body.is_timed !== undefined
+          ? { isTimed: Boolean(body.isTimed ?? body.is_timed) }
+          : {}),
+        ...(body.timeLimitMinutes !== undefined || body.time_limit_minutes !== undefined
           ? {
-              correctIndex: q.correctIndex,
-              ...(q.explanation ? { explanation: q.explanation } : {}),
+              timeLimitMinutes:
+                typeof (body.timeLimitMinutes ?? body.time_limit_minutes) === 'number'
+                  ? Number(body.timeLimitMinutes ?? body.time_limit_minutes)
+                  : null,
             }
           : {}),
-      })),
-    });
+        ...(body.isPublished !== undefined ? { isPublished: Boolean(body.isPublished) } : {}),
+        ...(Array.isArray(body.questions)
+          ? { questions: body.questions as AdminPracticeTest['questions'] }
+          : {}),
+      });
+
+      if (saved.test.isPublished && !saved.wasPublishedBefore) {
+        await emitAndPersistReleaseNotice({
+          kind: 'test',
+          itemId: saved.test.id,
+          title: saved.test.title,
+          description: saved.test.description || null,
+          difficulty: saved.test.difficulty,
+          questionCount: saved.test.questionCount,
+          isPaid: Boolean(saved.test.isPaid),
+          creditCost: saved.test.creditCost ?? 0,
+          publishedById: user.id,
+          publishedByName: user.fullName || user.email,
+        });
+      }
+
+      res.json({ ok: true, test: saved.test });
+    } catch (err) {
+      sendPgOrServerError(res, err, 'Failed updating practice test.');
+    }
+  });
+
+  app.delete('/api/admin/tests/:testId', async (req: Request, res: Response) => {
+    const user = await authenticateMedPilotRequest(req, { fresh: true });
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const guard = assertAdminUser(user);
+    if (!guard.allowed) {
+      res.status(guard.status).json({ error: guard.error });
+      return;
+    }
+    try {
+      const testId = String(req.params.testId || '').trim();
+      const deleted = await deletePracticeTestAdminPg(testId);
+      res.json({ ok: true, deleted });
+    } catch (err) {
+      sendPgOrServerError(res, err, 'Failed deleting practice test.');
+    }
+  });
+
+  // =========================================================================
+  // Learning Modules Catalog, Server-Side Paywalls & Quiz Grading (PostgreSQL)
+  // =========================================================================
+  app.get('/api/modules/catalog', async (req: Request, res: Response) => {
+    const user = await authenticateMedPilotRequest(req);
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    try {
+      const modules = await listLearningModulesForUserPg({
+        userId: user.id,
+        isAdmin: user.isAdmin,
+        pricingOverrides: serverPricingCache,
+      });
+      res.json({ modules });
+    } catch (err) {
+      sendPgOrServerError(res, err, 'Failed loading learning modules catalog.');
+    }
+  });
+
+  app.post('/api/modules/:moduleId/unlock', async (req: Request, res: Response) => {
+    const user = await authenticateMedPilotRequest(req, { fresh: true });
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const moduleId = String(req.params.moduleId || '').trim();
+    try {
+      const outcome = await unlockLearningModuleTx({
+        moduleId,
+        userId: user.id,
+        email: user.email,
+        remoteCredits: user.remoteCredits,
+        isAdmin: user.isAdmin,
+        pricingOverrides: serverPricingCache,
+        creditLedgerCache,
+      });
+      if (outcome.creditsSpent > 0) {
+        void trackServerAnalyticsEvent({
+          event: 'module_unlocked',
+          user,
+          properties: {
+            moduleId: outcome.module.id,
+            moduleTitle: outcome.module.title,
+            difficulty: outcome.module.difficulty,
+            creditsSpent: outcome.creditsSpent,
+          },
+        });
+      }
+      res.json({ ok: true, ...outcome });
+    } catch (err) {
+      sendPgOrServerError(res, err, 'Failed unlocking learning module.');
+    }
+  });
+
+  app.get('/api/modules/:moduleId/content', async (req: Request, res: Response) => {
+    const user = await authenticateMedPilotRequest(req);
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const moduleId = String(req.params.moduleId || '').trim();
+    try {
+      const detail = await getLearningModuleDetailPg({
+        moduleId,
+        userId: user.id,
+        isAdmin: user.isAdmin,
+        pricingOverrides: serverPricingCache,
+      });
+      res.json(detail);
+    } catch (err) {
+      sendPgOrServerError(res, err, 'Failed loading learning module content.');
+    }
+  });
+
+  app.post('/api/modules/:moduleId/subtopic-complete', async (req: Request, res: Response) => {
+    const user = await authenticateMedPilotRequest(req);
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    let moduleId = String(req.params.moduleId || '').trim();
+    const body = (req.body || {}) as { subtopicId?: unknown; completed?: unknown };
+    const subtopicId = typeof body.subtopicId === 'string' ? body.subtopicId.trim() : '';
+    const completed = Boolean(body.completed ?? true);
+    if (!subtopicId) {
+      res.status(400).json({ error: 'subtopicId is required.' });
+      return;
+    }
+
+    try {
+      if (!moduleId || moduleId === 'auto') {
+        const allCatalogRows = await db.select().from(learningModulesCatalog);
+        const matched = allCatalogRows.find((row) => {
+          const topics = Array.isArray(row.topics) ? (row.topics as unknown as LearningTopic[]) : [];
+          return topics.some(
+            (t) => Array.isArray(t.subtopics) && t.subtopics.some((s) => s.id === subtopicId),
+          );
+        });
+        if (!matched) {
+          res.status(404).json({ error: 'Learning module for subtopic not found.' });
+          return;
+        }
+        moduleId = matched.id;
+      }
+
+      const outcome = await completeSubtopicPg({
+        moduleId,
+        subtopicId,
+        completed,
+        userId: user.id,
+        email: user.email,
+        isAdmin: user.isAdmin,
+        pricingOverrides: serverPricingCache,
+        userActivityCache: userActivityStoreCache,
+      });
+      res.json({ ok: true, ...outcome });
+    } catch (err) {
+      sendPgOrServerError(res, err, 'Failed updating subtopic completion.');
+    }
+  });
+
+  app.get('/api/modules/:moduleId/quiz', async (req: Request, res: Response) => {
+    const user = await authenticateMedPilotRequest(req);
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const moduleId = String(req.params.moduleId || '').trim();
+    try {
+      const quiz = await getModuleQuizPg({
+        moduleId,
+        userId: user.id,
+        isAdmin: user.isAdmin,
+        pricingOverrides: serverPricingCache,
+      });
+      res.json(quiz);
+    } catch (err) {
+      sendPgOrServerError(res, err, 'Failed loading module quiz.');
+    }
+  });
+
+  app.post('/api/modules/:moduleId/quiz/submit', async (req: Request, res: Response) => {
+    const user = await authenticateMedPilotRequest(req);
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const moduleId = String(req.params.moduleId || '').trim();
+    const body = (req.body || {}) as {
+      answers?: Array<{ questionId?: unknown; selectedIndex?: unknown }>;
+    };
+    const rawAnswers = Array.isArray(body.answers) ? body.answers : [];
+    const answers = rawAnswers
+      .filter((a) => a && typeof a.questionId === 'string' && a.questionId.trim())
+      .map((a) => ({
+        questionId: String(a.questionId).trim(),
+        selectedIndex:
+          typeof a.selectedIndex === 'number' && Number.isInteger(a.selectedIndex)
+            ? a.selectedIndex
+            : null,
+      }));
+    try {
+      const result = await submitModuleQuizPg({
+        moduleId,
+        userId: user.id,
+        email: user.email,
+        isAdmin: user.isAdmin,
+        answers,
+        pricingOverrides: serverPricingCache,
+        userActivityCache: userActivityStoreCache,
+      });
+      if (answers.length > 1) {
+        void trackServerAnalyticsEvent({
+          event: 'module_quiz_submitted',
+          user,
+          properties: {
+            moduleId,
+            score: result.score,
+            passed: result.passed,
+          },
+        });
+      }
+      res.json(result);
+    } catch (err) {
+      sendPgOrServerError(res, err, 'Failed submitting module quiz.');
+    }
+  });
+
+  app.get('/api/admin/modules', async (req: Request, res: Response) => {
+    const user = await authenticateMedPilotRequest(req, { fresh: true });
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const guard = assertAdminUser(user);
+    if (!guard.allowed) {
+      res.status(guard.status).json({ error: guard.error });
+      return;
+    }
+    try {
+      const modules = await listAllLearningModulesAdminPg(serverPricingCache);
+      res.json({ modules });
+    } catch (err) {
+      sendPgOrServerError(res, err, 'Failed listing admin modules.');
+    }
+  });
+
+  app.post('/api/admin/modules', async (req: Request, res: Response) => {
+    const user = await authenticateMedPilotRequest(req, { fresh: true });
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const guard = assertAdminUser(user);
+    if (!guard.allowed) {
+      res.status(guard.status).json({ error: guard.error });
+      return;
+    }
+    try {
+      const body = (req.body || {}) as Record<string, unknown>;
+      const title = typeof body.title === 'string' ? body.title.trim() : '';
+      if (!title) {
+        res.status(400).json({ error: 'Module title is required.' });
+        return;
+      }
+      const saved = await upsertLearningModuleAdminPg(
+        {
+          id: typeof body.id === 'string' ? body.id.trim() : undefined,
+          title,
+          description: typeof body.description === 'string' ? body.description : '',
+          sourceFileName:
+            typeof body.sourceFileName === 'string' ? body.sourceFileName : null,
+          sortOrder:
+            typeof body.sortOrder === 'number'
+              ? body.sortOrder
+              : typeof body.sort_order === 'number'
+              ? body.sort_order
+              : 1,
+          isPublished:
+            body.isPublished !== undefined
+              ? Boolean(body.isPublished)
+              : body.is_published !== undefined
+              ? Boolean(body.is_published)
+              : true,
+          difficulty: normalizeTestDifficulty(body.difficulty),
+          isPaid: Boolean(body.isPaid),
+          creditCost:
+            typeof body.creditCost === 'number' ? body.creditCost : undefined,
+          preserveVerbatim: Boolean(body.preserveVerbatim),
+          topics: Array.isArray(body.topics) ? (body.topics as LearningTopic[]) : [],
+          quizQuestions: Array.isArray(body.quizQuestions)
+            ? (body.quizQuestions as ModuleQuizQuestion[])
+            : [],
+        },
+        serverPricingCache,
+      );
+
+      if (saved.module.isPublished && !saved.wasPublishedBefore) {
+        await emitAndPersistReleaseNotice({
+          kind: 'module',
+          itemId: saved.module.id,
+          title: saved.module.title,
+          description: saved.module.description || null,
+          difficulty: saved.module.difficulty,
+          subtopicCount: saved.module.subtopicCount,
+          isPaid: Boolean(saved.module.isPaid),
+          creditCost: saved.module.creditCost ?? 0,
+          publishedById: user.id,
+          publishedByName: user.fullName || user.email,
+        });
+      }
+
+      res.json({ ok: true, module: saved.module });
+    } catch (err) {
+      sendPgOrServerError(res, err, 'Failed saving learning module.');
+    }
+  });
+
+  app.patch('/api/admin/modules/:moduleId', async (req: Request, res: Response) => {
+    const user = await authenticateMedPilotRequest(req, { fresh: true });
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const guard = assertAdminUser(user);
+    if (!guard.allowed) {
+      res.status(guard.status).json({ error: guard.error });
+      return;
+    }
+    try {
+      const moduleId = String(req.params.moduleId || '').trim();
+      const body = (req.body || {}) as Record<string, unknown>;
+      const saved = await upsertLearningModuleAdminPg(
+        {
+          id: moduleId,
+          ...(typeof body.title === 'string' ? { title: body.title.trim() } : {}),
+          ...(typeof body.description === 'string' ? { description: body.description } : {}),
+          ...(body.sourceFileName !== undefined
+            ? { sourceFileName: typeof body.sourceFileName === 'string' ? body.sourceFileName : null }
+            : {}),
+          ...(typeof (body.sortOrder ?? body.sort_order) === 'number'
+            ? { sortOrder: Number(body.sortOrder ?? body.sort_order) }
+            : {}),
+          ...(body.isPublished !== undefined || body.is_published !== undefined
+            ? { isPublished: Boolean(body.isPublished ?? body.is_published) }
+            : {}),
+          ...(body.difficulty !== undefined
+            ? { difficulty: normalizeTestDifficulty(body.difficulty) }
+            : {}),
+          ...(body.isPaid !== undefined ? { isPaid: Boolean(body.isPaid) } : {}),
+          ...(typeof body.creditCost === 'number' ? { creditCost: body.creditCost } : {}),
+          ...(body.preserveVerbatim !== undefined
+            ? { preserveVerbatim: Boolean(body.preserveVerbatim) }
+            : {}),
+          ...(Array.isArray(body.topics) ? { topics: body.topics as LearningTopic[] } : {}),
+          ...(Array.isArray(body.quizQuestions)
+            ? { quizQuestions: body.quizQuestions as ModuleQuizQuestion[] }
+            : {}),
+        },
+        serverPricingCache,
+      );
+
+      if (saved.module.isPublished && !saved.wasPublishedBefore) {
+        await emitAndPersistReleaseNotice({
+          kind: 'module',
+          itemId: saved.module.id,
+          title: saved.module.title,
+          description: saved.module.description || null,
+          difficulty: saved.module.difficulty,
+          subtopicCount: saved.module.subtopicCount,
+          isPaid: Boolean(saved.module.isPaid),
+          creditCost: saved.module.creditCost ?? 0,
+          publishedById: user.id,
+          publishedByName: user.fullName || user.email,
+        });
+      }
+
+      res.json({ ok: true, module: saved.module });
+    } catch (err) {
+      sendPgOrServerError(res, err, 'Failed updating learning module.');
+    }
+  });
+
+  app.delete('/api/admin/modules/:moduleId', async (req: Request, res: Response) => {
+    const user = await authenticateMedPilotRequest(req, { fresh: true });
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const guard = assertAdminUser(user);
+    if (!guard.allowed) {
+      res.status(guard.status).json({ error: guard.error });
+      return;
+    }
+    try {
+      const moduleId = String(req.params.moduleId || '').trim();
+      const deleted = await deleteLearningModuleAdminPg(moduleId);
+      res.json({ ok: true, deleted });
+    } catch (err) {
+      sendPgOrServerError(res, err, 'Failed deleting learning module.');
+    }
+  });
+
+  // =========================================================================
+  // Server-Enforced AI Chat Streaming Proxy & Atomic Credit Deduction
+  // =========================================================================
+  app.post('/api/ai/chat', async (req: Request, res: Response) => {
+    const user = await authenticateMedPilotRequest(req, { fresh: true });
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+
+    const token = getBearerTokenFromRequest(req);
+    const body = (req.body || {}) as {
+      conversationId?: unknown;
+      message?: unknown;
+      idempotencyKey?: unknown;
+    };
+    const message = typeof body.message === 'string' ? body.message.trim() : '';
+    const conversationId =
+      typeof body.conversationId === 'string' && body.conversationId.trim()
+        ? body.conversationId.trim()
+        : undefined;
+    const headerIdem = String(req.headers['x-idempotency-key'] || '').trim();
+    const chargeKey = (
+      headerIdem ||
+      (typeof body.idempotencyKey === 'string' ? body.idempotencyKey.trim() : '') ||
+      `chat-${Date.now().toString(36)}-${crypto.randomBytes(4).toString('hex')}`
+    ).slice(0, 128);
+
+    if (!message) {
+      res.status(400).json({ error: 'Message text is required.' });
+      return;
+    }
+
+    try {
+      const preBalance = await computeServerBalanceFromPg(user);
+      if (!user.isAdmin && preBalance.availableBalance < CHAT_MESSAGE_CREDIT_COST) {
+        res.status(402).json({
+          error: `Insufficient credits. Sending a new chat message costs ${CHAT_MESSAGE_CREDIT_COST} credit.`,
+          requiredCredits: CHAT_MESSAGE_CREDIT_COST,
+          availableCredits: preBalance.availableBalance,
+        });
+        return;
+      }
+
+      // Attempt authenticated SSE proxy through Lovable upstream first
+      let upstreamRes: globalThis.Response | null = null;
+      try {
+        upstreamRes = await fetch(MEDPILOT_UPSTREAM_API_URL, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'text/event-stream, application/json',
+            Authorization: `Bearer ${token}`,
+            'X-Idempotency-Key': chargeKey,
+          },
+          body: JSON.stringify({
+            action: 'chat.send',
+            payload: {
+              ...(conversationId ? { conversationId } : {}),
+              message,
+            },
+          }),
+          signal: AbortSignal.timeout(30_000),
+        });
+      } catch {
+        upstreamRes = null;
+      }
+
+      // Check if upstream delivered a successful SSE/JSON response; if not, fall back to Gemini
+      const upstreamContentType = (upstreamRes?.headers.get('content-type') || '').toLowerCase();
+      if (upstreamRes && upstreamRes.ok && upstreamContentType.includes('text/event-stream') && upstreamRes.body) {
+        res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache, no-transform');
+        res.setHeader('Connection', 'keep-alive');
+        res.setHeader('X-Accel-Buffering', 'no');
+        res.flushHeaders?.();
+
+        const reader = upstreamRes.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        let currentEvent = 'message';
+        let dataLines: string[] = [];
+        let upstreamCharged = 0;
+        let receivedDone = false;
+        let streamedError: string | null = null;
+
+        const flushUpstreamBlock = async () => {
+          if (dataLines.length === 0) {
+            currentEvent = 'message';
+            return;
+          }
+          const rawData = dataLines.join('\n').trim();
+          const eventName = currentEvent || 'message';
+          currentEvent = 'message';
+          dataLines = [];
+          if (!rawData || rawData === '[DONE]') return;
+
+          let parsed: Record<string, unknown> | null = null;
+          try {
+            parsed = JSON.parse(rawData) as Record<string, unknown>;
+          } catch {
+            parsed = null;
+          }
+
+          if (eventName === 'error') {
+            streamedError =
+              (parsed && typeof parsed.message === 'string' && parsed.message) ||
+              (parsed && typeof parsed.error === 'string' && parsed.error) ||
+              'Upstream AI chat failed.';
+            return;
+          }
+
+          if (eventName === 'done') {
+            receivedDone = true;
+            const rawCredits =
+              parsed?.credits && typeof parsed.credits === 'object'
+                ? (parsed.credits as Record<string, unknown>)
+                : null;
+            const reportedCharged = Number(rawCredits?.charged ?? 0);
+            const postUser = await authenticateMedPilotRequest(req, { fresh: true });
+            const effectiveRemote = postUser?.remoteCredits ?? user.remoteCredits;
+            const measuredDelta = Math.max(0, user.remoteCredits - effectiveRemote);
+            upstreamCharged = Math.max(
+              Number.isFinite(reportedCharged) && reportedCharged > 0 ? Math.floor(reportedCharged) : 0,
+              measuredDelta,
+            );
+
+            let finalBalance = preBalance.availableBalance;
+            let finalCharged = upstreamCharged;
+            if (!user.isAdmin && upstreamCharged < CHAT_MESSAGE_CREDIT_COST) {
+              const ledgerRes = await recordAtomicChatChargePg({
+                userId: user.id,
+                email: user.email,
+                remoteCredits: effectiveRemote,
+                chargeKey,
+                creditLedgerCache,
+              });
+              if (ledgerRes.ok) {
+                finalBalance = ledgerRes.remainingCredits;
+                finalCharged = ledgerRes.creditsSpent;
+              }
+            } else {
+              const postBal = await computeServerBalanceFromPg({
+                id: user.id,
+                email: user.email,
+                remoteCredits: effectiveRemote,
+              });
+              finalBalance = postBal.availableBalance;
+            }
+
+            void trackServerAnalyticsEvent({
+              id: `chat-${chargeKey}`,
+              event: 'chat_message_sent',
+              user,
+              properties: {
+                creditsSpent: finalCharged,
+                source: upstreamCharged >= CHAT_MESSAGE_CREDIT_COST ? 'remote' : 'server_ledger',
+              },
+            });
+
+            writeSseEvent(res, 'done', {
+              ...(parsed || {}),
+              credits: {
+                ...(rawCredits || {}),
+                charged: finalCharged,
+                balance: finalBalance,
+              },
+            });
+            return;
+          }
+
+          if (parsed !== null) {
+            writeSseEvent(res, eventName, parsed);
+          }
+        };
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split(/\r?\n/);
+          buffer = lines.pop() ?? '';
+          for (const line of lines) {
+            if (!line.trim()) {
+              await flushUpstreamBlock();
+              continue;
+            }
+            if (line.startsWith(':')) continue;
+            if (line.startsWith('event:')) {
+              currentEvent = line.slice(6).trim();
+            } else if (line.startsWith('data:')) {
+              dataLines.push(line.slice(5).trimStart());
+            }
+          }
+        }
+        if (buffer.trim()) {
+          if (buffer.startsWith('data:')) dataLines.push(buffer.slice(5).trimStart());
+        }
+        await flushUpstreamBlock();
+
+        if (!receivedDone && streamedError) {
+          // If upstream AI failed mid-stream and Gemini fallback is configured, answer cleanly
+          if (hasConfiguredGeminiKey()) {
+            const ai = await getGeminiClient();
+            const { ThinkingLevel } = await getGenAiSdk();
+            const fbResponse = await ai.models.generateContent({
+              model: 'gemini-4-hydrogen',
+              contents: message,
+              config: {
+                thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+                systemInstruction:
+                  'You are Med Pilot AI, a senior Ghanaian clinical pharmacist educator grounded in the Ghana Standard Treatment Guidelines (7th Ed), GHS Malaria Guidelines (RDT-first policy), and Ghana Act 857 / Public Health Act 851. Provide clear, accurate, concise clinical pharmacy guidance with dosages, contraindications, counseling points, and referral red flags when relevant.',
+              },
+            });
+            const replyText = (fbResponse.text || '').trim();
+            if (!replyText) {
+              writeSseEvent(res, 'error', { message: streamedError });
+              res.end();
+              return;
+            }
+            const chargeRes = await recordAtomicChatChargePg({
+              userId: user.id,
+              email: user.email,
+              remoteCredits: user.remoteCredits,
+              chargeKey,
+              creditLedgerCache,
+            });
+            if (!chargeRes.ok) {
+              writeSseEvent(res, 'error', { message: chargeRes.error });
+              res.end();
+              return;
+            }
+            writeSseEvent(res, 'delta', { content: replyText });
+            writeSseEvent(res, 'done', {
+              conversationId: conversationId ?? `local-${user.id.slice(0, 8)}`,
+              assistantMessageId: `local-msg-${Date.now().toString(36)}`,
+              userMessageId: `local-user-${Date.now().toString(36)}`,
+              citations: [],
+              credits: {
+                charged: chargeRes.creditsSpent,
+                balance: chargeRes.remainingCredits,
+              },
+            });
+            res.end();
+            return;
+          }
+          writeSseEvent(res, 'error', { message: streamedError });
+        }
+
+        res.end();
+        return;
+      }
+
+      // Direct Gemini SSE fallback when upstream is unavailable or returned non-stream error
+      if (!hasConfiguredGeminiKey()) {
+        res.status(503).json({
+          error: user.isAdmin
+            ? 'GEMINI_API_KEY is not configured on this runtime and upstream chat is unavailable.'
+            : 'Live AI chat service is temporarily unavailable. Please try again shortly.',
+        });
+        return;
+      }
+
+      const ai = await getGeminiClient();
+      const { ThinkingLevel } = await getGenAiSdk();
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: message,
+        config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          systemInstruction:
+            'You are Med Pilot AI, a senior Ghanaian clinical pharmacist educator grounded in the Ghana Standard Treatment Guidelines (7th Ed), GHS Malaria Guidelines (RDT-first policy), and Ghana Act 857 / Public Health Act 851. Provide clear, accurate, concise clinical pharmacy guidance with dosages, contraindications, counseling points, and referral red flags when relevant.',
+        },
+      });
+      const replyText = (response.text || '').trim();
+      if (!replyText) {
+        res.status(502).json({ error: 'AI returned an empty response.' });
+        return;
+      }
+
+      const chargeRes = await recordAtomicChatChargePg({
+        userId: user.id,
+        email: user.email,
+        remoteCredits: user.remoteCredits,
+        chargeKey,
+        creditLedgerCache,
+      });
+      if (!chargeRes.ok) {
+        res.status(402).json({ error: chargeRes.error });
+        return;
+      }
+
+      void trackServerAnalyticsEvent({
+        id: `chat-gem-${chargeKey}`,
+        event: 'chat_message_sent',
+        user,
+        properties: { creditsSpent: chargeRes.creditsSpent, source: 'server_ledger' },
+      });
+
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('Connection', 'keep-alive');
+      res.setHeader('X-Accel-Buffering', 'no');
+      res.flushHeaders?.();
+
+      writeSseEvent(res, 'meta', {
+        conversationId: conversationId ?? `local-${user.id.slice(0, 8)}`,
+        insufficientEvidence: false,
+        citations: [],
+      });
+      writeSseEvent(res, 'delta', { content: replyText });
+      writeSseEvent(res, 'done', {
+        conversationId: conversationId ?? `local-${user.id.slice(0, 8)}`,
+        assistantMessageId: `local-msg-${Date.now().toString(36)}`,
+        userMessageId: `local-user-${Date.now().toString(36)}`,
+        citations: [],
+        credits: {
+          charged: chargeRes.creditsSpent,
+          balance: chargeRes.remainingCredits,
+        },
+      });
+      res.end();
+    } catch (err) {
+      if (!res.headersSent) {
+        sendPgOrServerError(res, err, 'Unable to process AI chat message.');
+      } else {
+        writeSseEvent(res, 'error', {
+          message: err instanceof Error ? err.message : 'Streaming chat failed.',
+        });
+        res.end();
+      }
+    }
   });
 
   // =========================================================================
@@ -5155,7 +5983,10 @@ async function startServer(): Promise<void> {
         modules,
         testsCompleted,
       });
-      writeUserActivityStore(userActivityStoreCache);
+      hydratableCaches.userActivityCache = userActivityStoreCache;
+      if (userActivityStoreCache.users[user.id]) {
+        await persistUserActivityBucketPg(db, userActivityStoreCache.users[user.id]);
+      }
     });
 
     const syncedBucket = userActivityStoreCache.users[user.id];
@@ -5437,11 +6268,12 @@ async function startServer(): Promise<void> {
 
         if (storeChanged) {
           adminUsersStoreCache = nextAdminStore;
-          writeAdminUsersStore(adminUsersStoreCache);
+          hydratableCaches.adminUsersCache = adminUsersStoreCache;
+          await persistAdminUsersStorePg(adminUsersStoreCache);
         }
       });
 
-      let repChanged = false;
+      const changedRepItems: Array<{ userId: string; email: string; bucket: UserReputationBucket }> = [];
       for (const item of pendingRepHydrations) {
         await runSerialized(reputationMutexMap, item.userId, async () => {
           const existingRep = reputationStoreCache.buckets[item.userId]
@@ -5455,12 +6287,19 @@ async function startServer(): Promise<void> {
               reputationStoreCache.buckets[`email:${item.email}`] = mergedBucket;
               reputationStoreCache.emailAliases[item.email] = item.userId;
             }
-            repChanged = true;
+            changedRepItems.push({ userId: item.userId, email: item.email, bucket: mergedBucket });
           }
         });
       }
-      if (repChanged) {
-        writeStoredReputationFile(reputationStoreCache);
+      if (changedRepItems.length > 0) {
+        hydratableCaches.reputationCache = reputationStoreCache;
+        for (const item of changedRepItems) {
+          await persistReputationBucketPg({
+            userId: item.userId,
+            email: item.email,
+            bucket: item.bucket,
+          });
+        }
       }
     }
 
@@ -5512,7 +6351,19 @@ async function startServer(): Promise<void> {
           hydratedEventsCount = hydrated.hydratedCount;
           if (hydrated.hydratedCount > 0) {
             analyticsLedgerCache = hydrated.store;
-            writeAnalyticsLedgerStore(analyticsLedgerCache);
+            hydratableCaches.analyticsLedgerCache = analyticsLedgerCache;
+            for (const evt of filteredEvents) {
+              if (evt.id && evt.event && evt.distinctId) {
+                await persistAnalyticsEventPg({
+                  id: evt.id,
+                  event: evt.event,
+                  userId: activeEmailToId[evt.userEmail || ''] || evt.distinctId,
+                  userEmail: typeof evt.userEmail === 'string' ? evt.userEmail : undefined,
+                  timestamp: evt.timestamp || new Date().toISOString(),
+                  properties: evt.properties || {},
+                });
+              }
+            }
           }
         });
       }
@@ -5883,7 +6734,8 @@ async function startServer(): Promise<void> {
           credits: latestRemoteCredits,
         };
       }
-      writeAdminUsersStore(adminUsersStoreCache);
+      hydratableCaches.adminUsersCache = adminUsersStoreCache;
+      await persistAdminUsersStorePg(adminUsersStoreCache);
       evictCachedTokensForUser(targetUserId);
 
       // Persist points / merits / marks / streak edits with adminOverrideAt timestamp
@@ -5916,7 +6768,12 @@ async function startServer(): Promise<void> {
             reputationStoreCache.buckets[`email:${nextEffectiveEmail}`] = updatedBucket;
             reputationStoreCache.emailAliases[nextEffectiveEmail] = targetUserId;
           }
-          writeStoredReputationFile(reputationStoreCache);
+          hydratableCaches.reputationCache = reputationStoreCache;
+          await persistReputationBucketPg({
+            userId: targetUserId,
+            email: nextEffectiveEmail,
+            bucket: updatedBucket,
+          });
         });
       }
 
@@ -6090,19 +6947,18 @@ async function startServer(): Promise<void> {
           });
 
           adminUsersStoreCache = purged.adminStore;
-          writeAdminUsersStore(adminUsersStoreCache);
-
+          hydratableCaches.adminUsersCache = adminUsersStoreCache;
           if (purged.removedActivity) {
             userActivityStoreCache = purged.userActivityStore;
-            writeUserActivityStore(userActivityStoreCache);
+            hydratableCaches.userActivityCache = userActivityStoreCache;
           }
           if (purged.removedReputation) {
             reputationStoreCache = purged.reputationStore;
-            writeStoredReputationFile(reputationStoreCache);
+            hydratableCaches.reputationCache = reputationStoreCache;
           }
           if (purged.removedCaseStates) {
             casePoolStoreCache = purged.casePoolStore;
-            writeCasePoolStore(casePoolStoreCache);
+            hydratableCaches.casePoolCache = casePoolStoreCache;
           }
           const purgedAnalytics = purgeUserFromAnalyticsLedger(
             analyticsLedgerCache,
@@ -6111,17 +6967,24 @@ async function startServer(): Promise<void> {
           );
           if (purgedAnalytics.removed) {
             analyticsLedgerCache = purgedAnalytics.store;
-            writeAnalyticsLedgerStore(analyticsLedgerCache);
+            hydratableCaches.analyticsLedgerCache = analyticsLedgerCache;
           }
           creditLedgerCache = purged.creditLedger;
-          writeCreditLedger(creditLedgerCache);
+          hydratableCaches.creditLedgerCache = creditLedgerCache;
           selarStoreCache = purged.selarStore;
-          writeSelarStore(selarStoreCache);
+          hydratableCaches.selarCache = selarStoreCache;
           const purgedNotices = purgeUserFromReleaseNoticeStore(releaseNoticeStoreCache, targetUserId);
           if (purgedNotices.removed) {
             releaseNoticeStoreCache = purgedNotices.store;
-            writeReleaseNoticesStore(releaseNoticeStoreCache);
+            hydratableCaches.releaseNoticeCache = releaseNoticeStoreCache;
           }
+
+          await purgeDeletedUserPg({
+            targetUserId,
+            targetEmail,
+            deletedBy: adminUser.email || adminUser.id,
+            deletedAt: new Date().toISOString(),
+          });
 
           evictCachedTokensForUser(targetUserId, targetEmail);
           return { ...purged, removedAnalytics: purgedAnalytics.removed };
@@ -6160,72 +7023,38 @@ async function startServer(): Promise<void> {
       typeof body.chargeKey === 'string' && body.chargeKey.trim()
         ? body.chargeKey.trim().slice(0, 128)
         : `chat-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-    const remoteChargedRaw = Number(body.remoteCharged ?? 0);
-    const explicitRemoteCharged =
-      Number.isFinite(remoteChargedRaw) && remoteChargedRaw > 0 ? Math.floor(remoteChargedRaw) : 0;
-    const remoteBeforeRaw = Number(body.remoteCreditsBefore);
-    const measuredRemoteDelta =
-      Number.isFinite(remoteBeforeRaw) && remoteBeforeRaw >= user.remoteCredits
-        ? Math.floor(remoteBeforeRaw - user.remoteCredits)
-        : 0;
-    const remoteCharged = Math.max(explicitRemoteCharged, measuredRemoteDelta);
 
-    if (remoteCharged >= CHAT_MESSAGE_CREDIT_COST) {
-      const { availableBeforeLocalModule } = computeServerBalanceForUser(user);
-      void trackServerAnalyticsEvent({
-        id: `chat-remote-${chargeKey}`,
-        event: 'chat_message_sent',
-        user,
-        properties: { creditsSpent: remoteCharged, source: 'remote' },
-      });
-      res.json({
-        ok: true,
-        creditsSpent: 0,
-        accountedByRemote: remoteCharged,
-        remainingCredits: availableBeforeLocalModule,
-      });
-      return;
-    }
-
-    const outcome = await runSerialized(creditMutexMap, user.id, async () => {
-      const { availableBeforeLocalModule } = computeServerBalanceForUser(user);
-      const localModuleDeduction = Math.max(0, Math.floor(Number(body.localModuleDeduction ?? 0) || 0));
-      const available = Math.max(0, availableBeforeLocalModule - localModuleDeduction);
-
-      const applied = applyChatMessageCharge({
-        store: creditLedgerCache,
+    try {
+      const outcome = await recordAtomicChatChargePg({
         userId: user.id,
+        email: user.email,
+        remoteCredits: user.remoteCredits,
         chargeKey,
-        availableBalance: available,
+        creditLedgerCache,
       });
-      if (!applied.ok) {
-        return { statusCode: 402 as const, error: applied.error };
+
+      if (!outcome.ok) {
+        res.status(402).json({ error: outcome.error });
+        return;
       }
 
-      creditLedgerCache = applied.store;
-      writeCreditLedger(creditLedgerCache);
-      return {
-        statusCode: 200 as const,
+      if (!outcome.alreadyCharged) {
+        void trackServerAnalyticsEvent({
+          id: `chat-srv-${chargeKey}`,
+          event: 'chat_message_sent',
+          user,
+          properties: { creditsSpent: outcome.creditsSpent, source: 'server_ledger' },
+        });
+      }
+      res.json({
         ok: true,
-        alreadyCharged: applied.alreadyCharged,
-        creditsSpent: applied.creditsSpent,
-        remainingCredits: applied.remainingBalance,
-      };
-    });
-
-    if (outcome.statusCode !== 200) {
-      res.status(outcome.statusCode).json({ error: outcome.error });
-      return;
-    }
-    if (!outcome.alreadyCharged) {
-      void trackServerAnalyticsEvent({
-        id: `chat-srv-${chargeKey}`,
-        event: 'chat_message_sent',
-        user,
-        properties: { creditsSpent: outcome.creditsSpent, source: 'server_ledger' },
+        alreadyCharged: outcome.alreadyCharged,
+        creditsSpent: outcome.creditsSpent,
+        remainingCredits: outcome.remainingCredits,
       });
+    } catch (err) {
+      sendPgOrServerError(res, err, 'Failed charging chat credit.');
     }
-    res.json(outcome);
   });
 
   app.post('/api/ai/chat-fallback', async (req: Request, res: Response) => {
@@ -6241,7 +7070,6 @@ async function startServer(): Promise<void> {
       typeof body.chargeKey === 'string' && body.chargeKey.trim()
         ? body.chargeKey.trim().slice(0, 128)
         : `chat-fb-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-    const localModuleDeduction = Math.max(0, Math.floor(Number(body.localModuleDeduction ?? 0) || 0));
 
     if (!message) {
       res.status(400).json({ error: 'Message text is required.' });
@@ -6258,16 +7086,15 @@ async function startServer(): Promise<void> {
       return;
     }
 
-    const { availableBeforeLocalModule } = computeServerBalanceForUser(user);
-    const availableBeforeCharge = Math.max(0, availableBeforeLocalModule - localModuleDeduction);
-    if (availableBeforeCharge < CHAT_MESSAGE_CREDIT_COST) {
-      res.status(402).json({
-        error: `Insufficient credits. Sending a new chat message costs ${CHAT_MESSAGE_CREDIT_COST} credit.`,
-      });
-      return;
-    }
-
     try {
+      const { availableBalance } = await computeServerBalanceFromPg(user);
+      if (availableBalance < CHAT_MESSAGE_CREDIT_COST) {
+        res.status(402).json({
+          error: `Insufficient credits. Sending a new chat message costs ${CHAT_MESSAGE_CREDIT_COST} credit.`,
+        });
+        return;
+      }
+
       const ai = await getGeminiClient();
       const { ThinkingLevel } = await getGenAiSdk();
       const response = await ai.models.generateContent({
@@ -6284,21 +7111,12 @@ async function startServer(): Promise<void> {
         throw new Error('Empty AI response.');
       }
 
-      const chargeCheck = await runSerialized(creditMutexMap, user.id, async () => {
-        const { availableBeforeLocalModule: freshAvail } = computeServerBalanceForUser(user);
-        const available = Math.max(0, freshAvail - localModuleDeduction);
-        const applied = applyChatMessageCharge({
-          store: creditLedgerCache,
-          userId: user.id,
-          chargeKey,
-          availableBalance: available,
-        });
-        if (!applied.ok) {
-          return { ok: false as const, error: applied.error };
-        }
-        creditLedgerCache = applied.store;
-        writeCreditLedger(creditLedgerCache);
-        return { ok: true as const, remainingBalance: applied.remainingBalance };
+      const chargeCheck = await recordAtomicChatChargePg({
+        userId: user.id,
+        email: user.email,
+        remoteCredits: user.remoteCredits,
+        chargeKey,
+        creditLedgerCache,
       });
 
       if (!chargeCheck.ok) {
@@ -6314,8 +7132,8 @@ async function startServer(): Promise<void> {
           createdAt: new Date().toISOString(),
         },
         credits: {
-          charged: CHAT_MESSAGE_CREDIT_COST,
-          balance: chargeCheck.remainingBalance,
+          charged: chargeCheck.creditsSpent,
+          balance: chargeCheck.remainingCredits,
         },
       });
     } catch (err) {
@@ -6347,7 +7165,8 @@ async function startServer(): Promise<void> {
       stateChanged,
     } = buildVisibleAndSolvedListsForUser(user);
     if (stateChanged) {
-      writeCasePoolStore(casePoolStoreCache);
+      hydratableCaches.casePoolCache = casePoolStoreCache;
+      await persistCasePoolStorePg(casePoolStoreCache);
     }
 
     const boundary = getLatestDailyDropBoundary(new Date());
@@ -6398,7 +7217,8 @@ async function startServer(): Promise<void> {
     });
     if (vis.stateChanged) {
       userStateMap[entry.id] = vis.updatedState;
-      writeCasePoolStore(casePoolStoreCache);
+      hydratableCaches.casePoolCache = casePoolStoreCache;
+      await persistCasePoolStorePg(casePoolStoreCache);
     }
 
     if (!vis.visible && !vis.updatedState.solved && !user.isAdmin) {
@@ -6489,7 +7309,8 @@ async function startServer(): Promise<void> {
       attempts: Array.isArray(prev?.attempts) ? prev.attempts : [],
     };
     userStateMap[picked.id] = nextState;
-    writeCasePoolStore(casePoolStoreCache);
+    hydratableCaches.casePoolCache = casePoolStoreCache;
+    await persistCasePoolStorePg(casePoolStoreCache);
 
     const vis = evaluateUserCaseVisibility({
       userKey: user.id,
@@ -6540,7 +7361,6 @@ async function startServer(): Promise<void> {
 
     const body = (req.body || {}) as Record<string, unknown>;
     const caseId = typeof body.caseId === 'string' ? body.caseId.trim() : '';
-    const localModuleDeduction = Math.max(0, Math.floor(Number(body.localModuleDeduction ?? 0) || 0));
     if (!caseId) {
       res.status(400).json({ error: 'caseId is required.' });
       return;
@@ -6552,116 +7372,123 @@ async function startServer(): Promise<void> {
       return;
     }
 
-    const outcome = await runSerialized(creditMutexMap, user.id, async () => {
-      const userStateMap = resolveUserCaseStateMap(user);
-      const vis = evaluateUserCaseVisibility({
-        userKey: user.id,
-        caseId: entry.id,
-        releasedAtIso: entry.releasedAt || entry.created_at,
-        state: userStateMap[entry.id],
-        nowMs: Date.now(),
-      });
+    try {
+      const outcome = await runSerialized(creditMutexMap, user.id, async () => {
+        const userStateMap = resolveUserCaseStateMap(user);
+        const vis = evaluateUserCaseVisibility({
+          userKey: user.id,
+          caseId: entry.id,
+          releasedAtIso: entry.releasedAt || entry.created_at,
+          state: userStateMap[entry.id],
+          nowMs: Date.now(),
+        });
 
-      if (!vis.visible && !vis.updatedState.solved && !user.isAdmin) {
-        return {
-          statusCode: 404 as const,
-          error: 'This case rotated out after 24 hours and will reappear later.',
-        };
-      }
+        if (!vis.visible && !vis.updatedState.solved && !user.isAdmin) {
+          return {
+            statusCode: 404 as const,
+            error: 'This case rotated out after 24 hours and will reappear later.',
+          };
+        }
 
-      if (user.isAdmin || vis.updatedState.unlocked) {
+        if (user.isAdmin || vis.updatedState.unlocked) {
+          const nowIso = new Date().toISOString();
+          userStateMap[entry.id] = {
+            ...vis.updatedState,
+            drawn: true,
+            drawnAt: vis.updatedState.drawnAt ?? nowIso,
+            unlocked: true,
+            unlockedAt: vis.updatedState.unlockedAt ?? nowIso,
+          };
+          hydratableCaches.casePoolCache = casePoolStoreCache;
+          await persistCasePoolStorePg(casePoolStoreCache);
+          const { availableBalance } = await computeServerBalanceFromPg(user);
+          return {
+            statusCode: 200 as const,
+            alreadyUnlocked: true,
+            creditsSpent: 0,
+            remainingCredits: availableBalance,
+            case: sanitizePoolCaseForUser(entry, {
+              unlocked: true,
+              solved: Boolean(vis.updatedState.solved),
+              isAdmin: user.isAdmin,
+              attempts: vis.updatedState.attempts,
+              visibleUntilIso: vis.visibleUntilIso,
+              solvedAtIso: vis.updatedState.solvedAt ?? null,
+            }),
+          };
+        }
+
+        const applied = await db.transaction((tx) =>
+          atomicSpendCreditsTx(tx, {
+            userId: user.id,
+            email: user.email,
+            remoteCredits: user.remoteCredits,
+            entryType: 'case_unlock',
+            referenceId: entry.id,
+            cost: CASE_UNLOCK_CREDIT_COST,
+            description: `Unlocked Clinical Case Study (${entry.difficulty} vignette)`,
+            creditLedgerCache,
+          }),
+        );
+
+        if (!applied.ok) {
+          return {
+            statusCode: 402 as const,
+            error: applied.error,
+            requiredCredits: applied.requiredCredits,
+            availableCredits: applied.availableBalance,
+          };
+        }
+
+        hydratableCaches.creditLedgerCache = creditLedgerCache;
+
         const nowIso = new Date().toISOString();
         userStateMap[entry.id] = {
           ...vis.updatedState,
           drawn: true,
           drawnAt: vis.updatedState.drawnAt ?? nowIso,
           unlocked: true,
-          unlockedAt: vis.updatedState.unlockedAt ?? nowIso,
+          unlockedAt: nowIso,
         };
-        writeCasePoolStore(casePoolStoreCache);
-        const { availableBeforeLocalModule } = computeServerBalanceForUser(user);
+        hydratableCaches.casePoolCache = casePoolStoreCache;
+        await persistCasePoolStorePg(casePoolStoreCache);
+
         return {
           statusCode: 200 as const,
-          alreadyUnlocked: true,
-          creditsSpent: 0,
-          remainingCredits: Math.max(0, availableBeforeLocalModule - localModuleDeduction),
+          alreadyUnlocked: applied.alreadyCharged,
+          creditsSpent: applied.creditsSpent,
+          remainingCredits: applied.remainingCredits,
           case: sanitizePoolCaseForUser(entry, {
             unlocked: true,
-            solved: Boolean(vis.updatedState.solved),
-            isAdmin: user.isAdmin,
+            solved: false,
+            isAdmin: false,
             attempts: vis.updatedState.attempts,
             visibleUntilIso: vis.visibleUntilIso,
-            solvedAtIso: vis.updatedState.solvedAt ?? null,
           }),
         };
-      }
-
-      const { availableBeforeLocalModule } = computeServerBalanceForUser(user);
-      const availableBalance = Math.max(0, availableBeforeLocalModule - localModuleDeduction);
-
-      const applied = applyCaseUnlockCharge({
-        store: creditLedgerCache,
-        userId: user.id,
-        caseId: entry.id,
-        caseLabel: `${entry.difficulty} vignette`,
-        availableBalance,
       });
 
-      if (!applied.ok) {
-        return {
-          statusCode: 402 as const,
-          error: applied.error,
-          requiredCredits: applied.requiredCredits,
-          availableCredits: applied.availableBalance,
-        };
+      if (outcome.statusCode !== 200) {
+        res.status(outcome.statusCode).json(outcome);
+        return;
       }
-
-      creditLedgerCache = applied.store;
-      writeCreditLedger(creditLedgerCache);
-
-      const nowIso = new Date().toISOString();
-      userStateMap[entry.id] = {
-        ...vis.updatedState,
-        drawn: true,
-        drawnAt: vis.updatedState.drawnAt ?? nowIso,
-        unlocked: true,
-        unlockedAt: nowIso,
-      };
-      writeCasePoolStore(casePoolStoreCache);
-
-      return {
-        statusCode: 200 as const,
-        alreadyUnlocked: applied.alreadyCharged,
-        creditsSpent: applied.creditsSpent,
-        remainingCredits: applied.remainingBalance,
-        case: sanitizePoolCaseForUser(entry, {
-          unlocked: true,
-          solved: false,
-          isAdmin: false,
-          attempts: vis.updatedState.attempts,
-          visibleUntilIso: vis.visibleUntilIso,
-        }),
-      };
-    });
-
-    if (outcome.statusCode !== 200) {
-      res.status(outcome.statusCode).json(outcome);
-      return;
+      if (!outcome.alreadyUnlocked || outcome.creditsSpent > 0) {
+        void trackServerAnalyticsEvent({
+          event: 'case_unlocked',
+          user,
+          properties: {
+            caseId: entry.id,
+            caseTitle: entry.title,
+            topic: entry.topic,
+            difficulty: entry.difficulty,
+            creditsSpent: outcome.creditsSpent,
+          },
+        });
+      }
+      res.json(outcome);
+    } catch (err) {
+      sendPgOrServerError(res, err, 'Failed unlocking clinical case study.');
     }
-    if (!outcome.alreadyUnlocked || outcome.creditsSpent > 0) {
-      void trackServerAnalyticsEvent({
-        event: 'case_unlocked',
-        user,
-        properties: {
-          caseId: entry.id,
-          caseTitle: entry.title,
-          topic: entry.topic,
-          difficulty: entry.difficulty,
-          creditsSpent: outcome.creditsSpent,
-        },
-      });
-    }
-    res.json(outcome);
   });
 
   app.get('/api/admin/cases', async (req: Request, res: Response) => {
@@ -6752,7 +7579,8 @@ async function startServer(): Promise<void> {
         );
       }
 
-      writeCasePoolStore(casePoolStoreCache);
+      hydratableCaches.casePoolCache = casePoolStoreCache;
+      await persistCasePoolStorePg(casePoolStoreCache);
 
       for (const createdItem of createdCases) {
         await emitAndPersistReleaseNotice({
@@ -6830,7 +7658,8 @@ async function startServer(): Promise<void> {
         solvedAt: null,
         attempts: [],
       };
-      writeCasePoolStore(casePoolStoreCache);
+      hydratableCaches.casePoolCache = casePoolStoreCache;
+      await persistCasePoolStorePg(casePoolStoreCache);
 
       await emitAndPersistReleaseNotice({
         kind: 'case',
@@ -6925,7 +7754,8 @@ async function startServer(): Promise<void> {
     const before = casePoolStoreCache.pool.length;
     casePoolStoreCache.pool = casePoolStoreCache.pool.filter((c) => c.id !== caseId);
     if (casePoolStoreCache.pool.length !== before) {
-      writeCasePoolStore(casePoolStoreCache);
+      hydratableCaches.casePoolCache = casePoolStoreCache;
+      await deletePharmacyCasePg(caseId);
     }
     res.json({ ok: true, deleted: casePoolStoreCache.pool.length !== before });
   });
@@ -7126,7 +7956,8 @@ async function startServer(): Promise<void> {
         attempts: [attemptRecord, ...(prevState.attempts ?? [])],
       };
       userStateMap[caseId] = updatedState;
-      writeCasePoolStore(casePoolStoreCache);
+      hydratableCaches.casePoolCache = casePoolStoreCache;
+      await persistCasePoolStorePg(casePoolStoreCache);
       const poolStats = computeUserPoolStats(casePoolStoreCache.pool, userStateMap);
       const boundary = getLatestDailyDropBoundary(new Date());
 
@@ -7274,7 +8105,8 @@ async function startServer(): Promise<void> {
         user.id,
         noticeId,
       );
-      writeReleaseNoticesStore(releaseNoticeStoreCache);
+      hydratableCaches.releaseNoticeCache = releaseNoticeStoreCache;
+      await persistReleaseNoticeDismissalPg(user.id, noticeId);
     });
 
     res.json({ ok: true, noticeId });

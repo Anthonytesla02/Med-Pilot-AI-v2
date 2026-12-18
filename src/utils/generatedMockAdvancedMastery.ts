@@ -1,5 +1,5 @@
 import type { AdminPracticeTest, AdminPracticeTestQuestion } from '../types/medpilot';
-import { calculatePracticeTestCreditCost } from './testPricing';
+import { calculatePracticeTestCreditCost } from './testPricing.ts';
 
 export const ADVANCED_MASTERY_TEST_ID = 'advanced-clinical-calc-act857-mastery';
 export const ADVANCED_MASTERY_SOURCE_FILE = 'advanced-clinical-calc-act857-mastery.md';

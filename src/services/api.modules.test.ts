@@ -6,7 +6,10 @@ import {
   clearModulesStoreMemoryForTesting,
 } from '../utils/modulesStore';
 
-function setupMockBrowserEnvironment(serverOverrides: Record<string, unknown>) {
+function setupMockBrowserEnvironment(
+  serverOverrides: Record<string, { isPaid: boolean; creditCost: number; difficulty: string; updatedAt: string }>,
+  options: { requireBearerAuth?: boolean; isAdmin?: boolean } = {},
+) {
   const storageMap = new Map<string, string>();
   storageMap.set(
     'medpilot-auth-session',
@@ -38,35 +41,83 @@ function setupMockBrowserEnvironment(serverOverrides: Record<string, unknown>) {
     id: 'remote-mod-stg-1',
     title: 'Ghana STG Clinical Orientation',
     description: 'Core STG workflow module.',
-    source_file_name: 'stg_orientation.md',
-    sort_order: 1,
-    is_published: true,
-    is_paid: false,
-    credit_cost: 0,
+    sourceFileName: 'stg_orientation.md',
+    sortOrder: 1,
+    isPublished: true,
+    isPaid: false,
+    creditCost: 0,
     difficulty: 'medium',
-    topic_count: 2,
-    subtopic_count: 6,
-    quiz_question_count: 4,
+    topicCount: 2,
+    subtopicCount: 6,
+    quizQuestionCount: 4,
+    isPurchased: false,
   };
 
+  const seenRequests: Array<{ method: string; path: string; authHeader: string | null }> = [];
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
 
-    if (url.endsWith('/api/modules/pricing') && (!init?.method || init.method === 'GET')) {
+  const getHeader = (headers: HeadersInit | undefined, name: string): string | null => {
+    if (!headers) return null;
+    if (headers instanceof Headers) return headers.get(name);
+    if (Array.isArray(headers)) {
+      const found = headers.find(([k]) => k.toLowerCase() === name.toLowerCase());
+      return found ? found[1] : null;
+    }
+    for (const [k, v] of Object.entries(headers)) {
+      if (k.toLowerCase() === name.toLowerCase()) return String(v);
+    }
+    return null;
+  };
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const rawUrl =
+      typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    const pathname = rawUrl.startsWith('http')
+      ? new URL(rawUrl).pathname
+      : rawUrl.split('?')[0];
+    const method = (init?.method || 'GET').toUpperCase();
+    const authHeader = getHeader(init?.headers, 'Authorization');
+    seenRequests.push({ method, path: pathname, authHeader });
+
+    const requireAuth = options.requireBearerAuth !== false;
+    const isAdmin = options.isAdmin !== false;
+
+    const resolveEffectivePricing = () => {
+      const ov =
+        serverOverrides[`id:${remoteModuleRow.id}`] ||
+        serverOverrides[`src:${remoteModuleRow.sourceFileName.toLowerCase()}`];
+      const isPaid = ov ? ov.isPaid : remoteModuleRow.isPaid;
+      const creditCost = isPaid ? ov?.creditCost ?? remoteModuleRow.creditCost : 0;
+      const difficulty = ov?.difficulty ?? remoteModuleRow.difficulty;
+      return { isPaid, creditCost, difficulty };
+    };
+
+    if (pathname === '/api/modules/pricing' && method === 'GET') {
       return new Response(JSON.stringify({ overrides: serverOverrides }), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
       });
     }
 
-    if (url.endsWith('/api/modules/pricing') && init?.method === 'POST') {
-      const body = JSON.parse(String(init.body || '{}')) as Record<string, unknown>;
+    if (pathname === '/api/modules/pricing' && method === 'POST') {
+      if (requireAuth && authHeader !== 'Bearer test-access-token') {
+        return new Response(JSON.stringify({ error: 'Authentication required.' }), {
+          status: 401,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (!isAdmin) {
+        return new Response(JSON.stringify({ error: 'Administrator access required.' }), {
+          status: 403,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      const body = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
       const entry = {
         isPaid: Boolean(body.isPaid),
         creditCost: Number(body.creditCost || 0),
-        difficulty: body.difficulty || 'medium',
-        updatedAt: body.updatedAt || new Date().toISOString(),
+        difficulty: String(body.difficulty || 'medium'),
+        updatedAt: String(body.updatedAt || new Date().toISOString()),
       };
       if (body.moduleId) serverOverrides[`id:${String(body.moduleId)}`] = entry;
       if (body.sourceFileName) {
@@ -82,89 +133,114 @@ function setupMockBrowserEnvironment(serverOverrides: Record<string, unknown>) {
       });
     }
 
-    const reqBody = JSON.parse(String(init?.body || '{}')) as {
-      action?: string;
-      payload?: Record<string, unknown>;
-    };
-
-    // Simulate Lovable Edge API rejecting unknown pricing fields and still returning is_paid: false
-    if (reqBody.action === 'admin.modules.update') {
-      return new Response(
-        JSON.stringify({
-          success: false,
-          error: { message: 'Unknown column isPaid in modules table', code: 'BAD_REQUEST' },
-        }),
-        { status: 400, headers: { 'Content-Type': 'application/json' } },
-      );
+    if (pathname === `/api/admin/modules/${remoteModuleRow.id}` && method === 'PATCH') {
+      if (requireAuth && authHeader !== 'Bearer test-access-token') {
+        return new Response(JSON.stringify({ error: 'Authentication required.' }), {
+          status: 401,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (!isAdmin) {
+        return new Response(JSON.stringify({ error: 'Administrator access required.' }), {
+          status: 403,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      const body = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
+      if (body.isPaid !== undefined) remoteModuleRow.isPaid = Boolean(body.isPaid);
+      if (body.creditCost !== undefined) remoteModuleRow.creditCost = Number(body.creditCost || 0);
+      if (body.difficulty !== undefined) remoteModuleRow.difficulty = String(body.difficulty);
+      return new Response(JSON.stringify({ module: remoteModuleRow }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
     }
 
-    if (reqBody.action === 'learning.modules.list') {
-      // Omit source_file_name & return is_paid: false to replicate real backend gap
+    if (pathname === '/api/modules/catalog' && method === 'GET') {
+      if (requireAuth && authHeader !== 'Bearer test-access-token') {
+        return new Response(JSON.stringify({ error: 'Authentication required.' }), {
+          status: 401,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      const eff = resolveEffectivePricing();
       return new Response(
         JSON.stringify({
-          success: true,
-          data: {
-            modules: [
-              {
-                id: remoteModuleRow.id,
-                title: remoteModuleRow.title,
-                description: remoteModuleRow.description,
-                sort_order: remoteModuleRow.sort_order,
-                topic_count: remoteModuleRow.topic_count,
-                subtopic_count: remoteModuleRow.subtopic_count,
-                quiz_question_count: remoteModuleRow.quiz_question_count,
-                is_paid: false,
-                credit_cost: 0,
-              },
-            ],
-          },
-        }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
-      );
-    }
-
-    if (reqBody.action === 'learning.module.get') {
-      return new Response(
-        JSON.stringify({
-          success: true,
-          data: {
-            module: {
-              id: remoteModuleRow.id,
-              title: remoteModuleRow.title,
-              description: remoteModuleRow.description,
-              is_paid: false,
-              credit_cost: 0,
+          modules: [
+            {
+              ...remoteModuleRow,
+              isPaid: eff.isPaid,
+              creditCost: eff.creditCost,
+              difficulty: eff.difficulty,
+              isPurchased: !eff.isPaid || remoteModuleRow.isPurchased,
             },
-            topics: [
-              {
-                id: 't1',
-                title: 'Topic 1',
-                subtopics: [{ id: 's1', title: 'Lesson 1', content: 'Lesson body', completed: false }],
-              },
-            ],
-            progress: { completedSubtopics: 0, subtopicCount: 1, completionPercent: 0 },
-            quiz: { passMark: 70, attempts: [] },
-          },
+          ],
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } },
       );
     }
 
-    if (reqBody.action === 'learning.moduleQuiz.get') {
+    if (pathname === `/api/modules/${remoteModuleRow.id}/content` && method === 'GET') {
+      if (requireAuth && authHeader !== 'Bearer test-access-token') {
+        return new Response(JSON.stringify({ error: 'Authentication required.' }), {
+          status: 401,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      const eff = resolveEffectivePricing();
+      if (eff.isPaid && !remoteModuleRow.isPurchased) {
+        return new Response(
+          JSON.stringify({
+            error: 'Module purchase required.',
+            code: 'PAYMENT_REQUIRED',
+            requiredCredits: eff.creditCost,
+          }),
+          { status: 402, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
       return new Response(
         JSON.stringify({
-          success: true,
-          data: {
-            questions: [
-              { id: 'q1', question: 'Q1?', options: ['A', 'B'], correctIndex: 0 },
-            ],
-          },
+          module: remoteModuleRow,
+          topics: [
+            {
+              id: 't1',
+              title: 'Topic 1',
+              subtopics: [{ id: 's1', title: 'Lesson 1', content: 'Lesson body', completed: false }],
+            },
+          ],
+          progress: { completedSubtopics: 0, subtopicCount: 1, completionPercent: 0 },
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } },
       );
     }
 
-    return new Response(JSON.stringify({ success: true, data: {} }), {
+    if (pathname === `/api/modules/${remoteModuleRow.id}/quiz` && method === 'GET') {
+      if (requireAuth && authHeader !== 'Bearer test-access-token') {
+        return new Response(JSON.stringify({ error: 'Authentication required.' }), {
+          status: 401,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      const eff = resolveEffectivePricing();
+      if (eff.isPaid && !remoteModuleRow.isPurchased) {
+        return new Response(
+          JSON.stringify({
+            error: 'Module purchase required.',
+            code: 'PAYMENT_REQUIRED',
+            requiredCredits: eff.creditCost,
+          }),
+          { status: 402, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          questions: [{ id: 'q1', question: 'Q1?', options: ['A', 'B'] }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+
+    return new Response(JSON.stringify({ ok: true }), {
       status: 200,
       headers: { 'Content-Type': 'application/json' },
     });
@@ -172,6 +248,7 @@ function setupMockBrowserEnvironment(serverOverrides: Record<string, unknown>) {
 
   return {
     storageMap,
+    seenRequests,
     restore: () => {
       globalThis.fetch = originalFetch;
       delete (globalThis as Record<string, unknown>).window;
@@ -180,15 +257,18 @@ function setupMockBrowserEnvironment(serverOverrides: Record<string, unknown>) {
   };
 }
 
-test('adminUpdateModule persists paid status across fresh learner sessions even when remote backend returns is_paid: false', async () => {
-  const serverOverrides: Record<string, unknown> = {};
+test('adminUpdateModule attaches Bearer auth, persists paid pricing across fresh sessions, and enforces paywall errors', async () => {
+  const serverOverrides: Record<
+    string,
+    { isPaid: boolean; creditCost: number; difficulty: string; updatedAt: string }
+  > = {};
   const env = setupMockBrowserEnvironment(serverOverrides);
 
   try {
     clearModulesStoreMemoryForTesting();
     resetApiModuleCachesForTesting();
 
-    // 1. Admin marks a remote module as Paid (15 credits, Hard) using matchTitle/matchSourceFileName
+    // 1. Admin marks module as Paid (15 credits, Hard)
     const updated = await medPilotApi.adminUpdateModule({
       moduleId: 'remote-mod-stg-1',
       matchTitle: 'Ghana STG Clinical Orientation',
@@ -201,20 +281,16 @@ test('adminUpdateModule persists paid status across fresh learner sessions even 
     assert.equal(updated.module.creditCost, 15);
     assert.equal(updated.module.difficulty, 'hard');
 
-    // 2. Simulate a completely fresh learner browser (wipe localStorage + in-memory caches, keep session token)
+    const pricingPost = env.seenRequests.find(
+      (r) => r.path === '/api/modules/pricing' && r.method === 'POST',
+    );
+    assert.equal(pricingPost?.authHeader, 'Bearer test-access-token');
+
+    // 2. Fresh learner browser session
     clearModulesStoreMemoryForTesting();
     resetApiModuleCachesForTesting();
-    env.storageMap.set(
-      'medpilot-auth-session',
-      JSON.stringify({
-        accessToken: 'test-access-token',
-        refreshToken: 'test-refresh-token',
-        expiresAt: Math.floor(Date.now() / 1000) + 3600,
-        expiresIn: 3600,
-      }),
-    );
 
-    // 3. Learner fetches modules -> must NOT show as Free or isPurchased: true!
+    // 3. Learner fetches modules -> must remain Paid (15 credits) and locked
     const listRes = await medPilotApi.listModules('learner-99');
     const target = listRes.modules.find((m) => m.id === 'remote-mod-stg-1');
     assert.ok(target, 'Target remote module should be in listModules');
@@ -223,7 +299,7 @@ test('adminUpdateModule persists paid status across fresh learner sessions even 
     assert.equal(target.isPurchased, false);
     assert.equal(target.difficulty, 'hard');
 
-    // 4. Learner attempting to open detail or quiz directly must be gated by ModulePaymentRequiredError
+    // 4. Direct content or quiz fetch must throw ModulePaymentRequiredError on HTTP 402
     await assert.rejects(
       () => medPilotApi.getModuleDetail('remote-mod-stg-1', 'learner-99'),
       (err) => err instanceof ModulePaymentRequiredError && err.creditCost === 15,
@@ -231,6 +307,38 @@ test('adminUpdateModule persists paid status across fresh learner sessions even 
     await assert.rejects(
       () => medPilotApi.getModuleQuiz('remote-mod-stg-1', 'learner-99'),
       (err) => err instanceof ModulePaymentRequiredError && err.creditCost === 15,
+    );
+  } finally {
+    env.restore();
+  }
+});
+
+test('adminUpdateModule fails loudly when non-admin receives 403 on module pricing update', async () => {
+  const serverOverrides: Record<
+    string,
+    { isPaid: boolean; creditCost: number; difficulty: string; updatedAt: string }
+  > = {};
+  const env = setupMockBrowserEnvironment(serverOverrides, { isAdmin: false });
+
+  try {
+    clearModulesStoreMemoryForTesting();
+    resetApiModuleCachesForTesting();
+
+    await assert.rejects(
+      () =>
+        medPilotApi.adminUpdateModule({
+          moduleId: 'remote-mod-stg-1',
+          isPaid: true,
+          creditCost: 20,
+          difficulty: 'medium',
+        }),
+      (err: unknown) =>
+        Boolean(
+          err &&
+            typeof err === 'object' &&
+            'status' in err &&
+            (err as { status: number }).status === 403,
+        ),
     );
   } finally {
     env.restore();

@@ -43,6 +43,19 @@ export function McqPracticePage() {
   const [purchaseError, setPurchaseError] = useState<string | null>(null);
 
   const [selectedAnswers, setSelectedAnswers] = useState<Record<string, number>>({});
+  const [revealedAnswers, setRevealedAnswers] = useState<
+    Record<
+      string,
+      {
+        selectedIndex: number;
+        correctIndex: number;
+        isCorrect: boolean;
+        explanation?: string;
+      }
+    >
+  >({});
+  const [checkingQuestionId, setCheckingQuestionId] = useState<string | null>(null);
+  const [answerCheckError, setAnswerCheckError] = useState<string | null>(null);
   const [submission, setSubmission] = useState<PracticeTestSubmitResponse | null>(null);
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
 
@@ -85,6 +98,9 @@ export function McqPracticePage() {
     setLockedTest(null);
     setSubmission(null);
     setSelectedAnswers({});
+    setRevealedAnswers({});
+    setCheckingQuestionId(null);
+    setAnswerCheckError(null);
     setCurrentIndex(0);
     setNavDirection('next');
     setShowJumpGrid(false);
@@ -171,6 +187,10 @@ export function McqPracticePage() {
     setLockedTest(null);
     setPurchaseError(null);
     setSubmission(null);
+    setSelectedAnswers({});
+    setRevealedAnswers({});
+    setCheckingQuestionId(null);
+    setAnswerCheckError(null);
     setSecondsLeft(null);
     setCurrentIndex(0);
     setShowJumpGrid(false);
@@ -234,37 +254,45 @@ export function McqPracticePage() {
 
   const liveUntimedCorrectCount = useMemo(() => {
     if (!attempt || !isUntimedMode) return 0;
-    return attempt.questions.filter((q) => {
-      const chosen = selectedAnswers[q.id];
-      return (
-        chosen !== undefined &&
-        typeof q.correctIndex === 'number' &&
-        q.correctIndex >= 0 &&
-        chosen === q.correctIndex
-      );
-    }).length;
-  }, [attempt, isUntimedMode, selectedAnswers]);
+    return attempt.questions.filter((q) => revealedAnswers[q.id]?.isCorrect === true).length;
+  }, [attempt, isUntimedMode, revealedAnswers]);
 
   const goToQuestion = (targetIdx: number) => {
     if (!attempt) return;
     const bounded = Math.max(0, Math.min(attempt.questions.length - 1, targetIdx));
     if (bounded === safeIndex) return;
+    setAnswerCheckError(null);
     setNavDirection(bounded > safeIndex ? 'next' : 'prev');
     setCurrentIndex(bounded);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleSelectOption = (questionId: string, optIdx: number) => {
-    if (submission) return;
-    const targetQ = attempt?.questions.find((q) => q.id === questionId);
-    const hasKey = typeof targetQ?.correctIndex === 'number' && targetQ.correctIndex >= 0;
-    if (isUntimedMode && hasKey && selectedAnswers[questionId] !== undefined) {
-      // Lock choice once immediate answer feedback is revealed in untimed mode
+  const handleSelectOption = async (questionId: string, optIdx: number) => {
+    if (!attempt || submission) return;
+    if (!isUntimedMode) {
+      setSelectedAnswers((prev) => ({ ...prev, [questionId]: optIdx }));
       return;
     }
+
+    if (revealedAnswers[questionId] || checkingQuestionId === questionId) {
+      return;
+    }
+
+    setAnswerCheckError(null);
+    setCheckingQuestionId(questionId);
     setSelectedAnswers((prev) => ({ ...prev, [questionId]: optIdx }));
 
-    if (isUntimedMode) {
+    try {
+      const checked = await medPilotApi.checkTestQuestion(attempt.attemptId, questionId, optIdx);
+      setRevealedAnswers((prev) => ({
+        ...prev,
+        [questionId]: {
+          selectedIndex: checked.selectedIndex,
+          correctIndex: checked.correctIndex,
+          isCorrect: checked.isCorrect,
+          explanation: checked.explanation,
+        },
+      }));
       window.requestAnimationFrame(() => {
         const el = navControlsRef.current;
         if (!el) return;
@@ -274,6 +302,17 @@ export function McqPracticePage() {
           el.scrollIntoView({ behavior: 'smooth', block: 'end' });
         }
       });
+    } catch (err) {
+      setSelectedAnswers((prev) => {
+        const copy = { ...prev };
+        delete copy[questionId];
+        return copy;
+      });
+      setAnswerCheckError(
+        err instanceof Error ? err.message : 'Unable to verify answer with server. Please retry.',
+      );
+    } finally {
+      setCheckingQuestionId((prev) => (prev === questionId ? null : prev));
     }
   };
 
@@ -748,9 +787,9 @@ export function McqPracticePage() {
                     const isCurrent = idx === safeIndex;
                     const chosen = selectedAnswers[q.id];
                     const isAnswered = chosen !== undefined;
-                    const hasKey = typeof q.correctIndex === 'number' && q.correctIndex >= 0;
-                    const isRight = isUntimedMode && isAnswered && hasKey && chosen === q.correctIndex;
-                    const isWrong = isUntimedMode && isAnswered && hasKey && chosen !== q.correctIndex;
+                    const revealed = revealedAnswers[q.id];
+                    const isRight = isUntimedMode && Boolean(revealed?.isCorrect);
+                    const isWrong = isUntimedMode && Boolean(revealed && !revealed.isCorrect);
 
                     return (
                       <button
@@ -783,16 +822,13 @@ export function McqPracticePage() {
             {/* Active Question Card */}
             {currentQuestion && (() => {
               const chosenIndex = selectedAnswers[currentQuestion.id];
-              const isAnswered = chosenIndex !== undefined;
-              const correctIdx =
-                typeof currentQuestion.correctIndex === 'number' &&
-                currentQuestion.correctIndex >= 0
-                  ? currentQuestion.correctIndex
-                  : null;
-              const revealImmediate = isUntimedMode && isAnswered;
-              const isChosenCorrect = revealImmediate && correctIdx !== null && chosenIndex === correctIdx;
-              const isChosenWrong = revealImmediate && correctIdx !== null && chosenIndex !== correctIdx;
-              const lockSelection = isUntimedMode && isAnswered && correctIdx !== null;
+              const revealed = revealedAnswers[currentQuestion.id];
+              const isCheckingThis = checkingQuestionId === currentQuestion.id;
+              const revealImmediate = isUntimedMode && Boolean(revealed);
+              const correctIdx = revealed ? revealed.correctIndex : null;
+              const isChosenCorrect = Boolean(revealed?.isCorrect);
+              const isChosenWrong = Boolean(revealed && !revealed.isCorrect);
+              const lockSelection = isUntimedMode && (Boolean(revealed) || isCheckingThis);
 
               return (
                 <article
@@ -816,7 +852,7 @@ export function McqPracticePage() {
                           key={optIdx}
                           type="button"
                           disabled={lockSelection}
-                          onClick={() => handleSelectOption(currentQuestion.id, optIdx)}
+                          onClick={() => void handleSelectOption(currentQuestion.id, optIdx)}
                           className={`app-press w-full min-h-[44px] px-3.5 sm:px-4 py-2 sm:py-2.5 rounded-xl border text-left text-sm flex items-center justify-between gap-3 transition-colors ${
                             isCorrectOpt
                               ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-950 dark:text-emerald-100'
@@ -833,6 +869,9 @@ export function McqPracticePage() {
                             </span>
                             <span>{optText}</span>
                           </span>
+                          {isCheckingThis && isSelected && (
+                            <Loader2 className="w-4 h-4 animate-spin text-teal-700 dark:text-teal-400 shrink-0" />
+                          )}
                           {isCorrectOpt && (
                             <CheckCircle2 className="w-5 h-5 text-emerald-700 dark:text-emerald-400 shrink-0" />
                           )}
@@ -843,6 +882,15 @@ export function McqPracticePage() {
                       );
                     })}
                   </div>
+
+                  {answerCheckError && (
+                    <div
+                      role="alert"
+                      className="rounded-xl border border-red-200 dark:border-red-800/70 bg-red-50/80 dark:bg-red-950/40 px-3.5 py-2.5 text-xs text-red-800 dark:text-red-200"
+                    >
+                      {answerCheckError}
+                    </div>
+                  )}
 
                   {/* Immediate Untimed Feedback & Short Explanation */}
                   {revealImmediate && (
@@ -873,8 +921,8 @@ export function McqPracticePage() {
                           <span>Answer recorded (answer key not set for this question)</span>
                         )}
                       </p>
-                      {currentQuestion.explanation && (
-                        <p className="leading-relaxed opacity-90">{currentQuestion.explanation}</p>
+                      {revealed?.explanation && (
+                        <p className="leading-relaxed opacity-90">{revealed.explanation}</p>
                       )}
                     </div>
                   )}

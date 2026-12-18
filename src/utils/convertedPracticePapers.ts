@@ -1,6 +1,6 @@
 import type { AdminPracticeTest } from '../types/medpilot';
-import { parsePracticeTestMarkdown } from './practiceTestParser';
-import { calculatePracticeTestCreditCost } from './testPricing';
+import { parsePracticeTestMarkdown } from './practiceTestParser.ts';
+import { calculatePracticeTestCreditCost } from './testPricing.ts';
 
 export const Q2_TEST_ID = 'q2-pharmacy-ethics-law-dispensing';
 export const Q2_TEST_SOURCE_FILE = 'Q2_aa5fb24a.pdf';

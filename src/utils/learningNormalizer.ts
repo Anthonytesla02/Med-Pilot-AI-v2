@@ -8,8 +8,8 @@ import type {
   ModuleQuizQuestion,
   TestDifficulty,
 } from '../types/medpilot';
-import { resolveEffectiveModuleCreditCost } from './modulePricing';
-import { normalizeTestDifficulty } from './testPricing';
+import { resolveEffectiveModuleCreditCost } from './modulePricing.ts';
+import { normalizeTestDifficulty } from './testPricing.ts';
 
 export const MODULE_QUIZ_PASS_PERCENT = 70;
 

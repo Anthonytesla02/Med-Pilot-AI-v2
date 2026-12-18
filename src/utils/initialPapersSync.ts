@@ -1,5 +1,5 @@
 import type { AdminPracticeTest } from '../types/medpilot';
-import { createSeededA4PracticeTest } from './a4PharmacyTestSeed';
+import { createSeededA4PracticeTest } from './a4PharmacyTestSeed.ts';
 import {
   createSeededCalc001PracticeTest,
   createSeededOtc2PracticeTest,
@@ -7,21 +7,21 @@ import {
   createSeededR3PracticeTest,
   createSeededR4PracticeTest,
   createSeededR5PracticeTest,
-} from './convertedPracticePapers';
+} from './convertedPracticePapers.ts';
 import {
   createSeededA6PracticeTest,
   createSeededFairfieldPracticeTest,
-} from './seededPracticePapers';
-import { createGeneratedInfectiousMockTest } from './generatedMockInfectious';
-import { createGeneratedCardiometabolicMockTest } from './generatedMockCardiometabolic';
-import { createGeneratedAdvancedMasteryMockTest } from './generatedMockAdvancedMastery';
+} from './seededPracticePapers.ts';
+import { createGeneratedInfectiousMockTest } from './generatedMockInfectious.ts';
+import { createGeneratedCardiometabolicMockTest } from './generatedMockCardiometabolic.ts';
+import { createGeneratedAdvancedMasteryMockTest } from './generatedMockAdvancedMastery.ts';
 import {
   createGeneratedMediumTest1,
   createGeneratedMediumTest2,
   createGeneratedMediumTest3,
   createGeneratedMediumTest4,
   createGeneratedMediumTest5,
-} from './generatedMediumTests';
+} from './generatedMediumTests.ts';
 
 export type InitialPaperKey =
   | 'a4'

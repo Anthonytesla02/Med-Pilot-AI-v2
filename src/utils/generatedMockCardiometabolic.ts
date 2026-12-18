@@ -1,5 +1,5 @@
 import type { AdminPracticeTest, AdminPracticeTestQuestion } from '../types/medpilot';
-import { calculatePracticeTestCreditCost } from './testPricing';
+import { calculatePracticeTestCreditCost } from './testPricing.ts';
 
 export const CARDIOMETABOLIC_MOCK_TEST_ID = 'cardiometabolic-endocrine-chronic-mock';
 export const CARDIOMETABOLIC_MOCK_SOURCE_FILE = 'cardiometabolic-endocrine-chronic-mock.md';

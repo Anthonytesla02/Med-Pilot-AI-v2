@@ -12,7 +12,6 @@ import type {
   CompletionAnalyticsResult,
 } from '../utils/completionAnalytics';
 import {
-  extractModulePaymentRequiredFromError,
   normalizeAdminModule,
   normalizeAdminModulesList,
   normalizeModuleDetail,
@@ -25,38 +24,19 @@ import { resolveEffectiveModuleCreditCost } from '../utils/modulePricing';
 import {
   ModulePaymentRequiredError,
   type ModulePricingOverride,
-  applySubtopicProgressToTopics,
   buildLocalModuleSummary,
-  completeModuleSubtopicLocally,
-  deleteLocalModuleRecord,
-  findMatchingVerbatimModule,
   findMissingInitialModules,
-  getLocalModuleDetail,
-  getLocalModuleQuiz,
   getModulePricingOverride,
-  getUserModuleCreditDeduction,
-  getUserSubtopicCompletionMap,
   hasAutoSyncedInitialModules,
-  hasUserPurchasedModule,
-  listUserLocalModuleTransactions,
   markAutoSyncedInitialModules,
   mergeServerModulePricingOverrides,
-  normalizeModuleSourceKey,
-  normalizeModuleTitleKey,
-  purchaseModuleLocally,
   readAllLocalModules,
-  recordPurchasedModuleCache,
-  saveLocalModuleRecord,
   setModulePricingOverride,
-  submitLocalModuleQuiz,
 } from '../utils/modulesStore';
 import { createSeededA4PracticeTest } from '../utils/a4PharmacyTestSeed';
 import {
-  extractPaymentRequiredFromError,
   normalizeAdminPracticeTest,
   normalizeAdminPracticeTestsList,
-  normalizePracticeTestAttemptStart,
-  normalizePracticeTestSubmitResponse,
   normalizePracticeTestsList,
   normalizeTestHistoryList,
   normalizeTestPurchaseResponse,
@@ -66,27 +46,22 @@ import {
   findOutdatedComprehensivePapers,
   hasAutoSyncedInitialPapers,
   markAutoSyncedInitialPapers,
+  getInitialPracticePaperSeeds,
 } from '../utils/initialPapersSync';
 import {
   PracticeTestPaymentRequiredError,
   getStoredAdminTestById,
   hydrateUserTestCompletionsFromHistory,
-  isLocalAttemptId,
-  listStoredPublishedTestSummaries,
   listUserTestCompletions,
   markUserTestCompleted,
-  startStoredTestAttempt,
-  submitStoredTestAttempt,
 } from '../utils/practiceTestsStore';
-import { createAllGeneratedMediumUntimedTests } from '../utils/generatedMediumTests';
-import { getInitialPracticePaperSeeds } from '../utils/initialPapersSync';
 import {
-  awardPracticeTestCompletionRewards,
-  claimDailyStreakCheckIn,
+  applyServerReputationBucket,
   getUserReputationSummary,
   registerReputationUserEmail,
+  syncReputationFromServer,
+  type UserReputationBucket,
 } from '../utils/streakAndReputationStore';
-import { inspectRawUploadedTestSyncNeed } from '../utils/aiTestGenerator';
 import { normalizeClinicalCaseGrading } from '../utils/caseNormalizer';
 import { reconcileGenerousCaseGrading } from '../utils/diagnosisFairness';
 import { computeEffectiveCreditBalance } from '../utils/creditLedger';
@@ -428,8 +403,7 @@ export async function streamChatAction(
   assistantMessage: ChatMessage;
   credits?: { balance: number; charged: number };
 }> {
-  const endpoint = getMedPilotApiUrl();
-  const accessToken = await resolveValidAccessToken(false);
+  let accessToken = await resolveValidAccessToken(false);
   if (!accessToken) {
     throw new MedPilotApiError({
       message: 'Authentication required. Please sign in to continue.',
@@ -440,63 +414,28 @@ export async function streamChatAction(
   }
 
   const chatChargeKey = createIdempotencyKey();
-  const uid = cachedUserId;
-  const localModuleDeduction = getUserModuleCreditDeduction(uid);
-
-  let remoteCreditsBefore: number | undefined;
-  let effectiveAvailableBefore: number | undefined;
-  try {
-    const preRes = await fetch('/api/credits/ledger', {
-      method: 'GET',
-      headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' },
-      cache: 'no-store',
+  const sendChatRequest = (bearer: string) =>
+    fetch('/api/ai/chat', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream, application/json',
+        Authorization: `Bearer ${bearer}`,
+        'X-Idempotency-Key': chatChargeKey,
+      },
+      body: JSON.stringify({
+        ...(payload.conversationId ? { conversationId: payload.conversationId } : {}),
+        message: payload.message,
+        idempotencyKey: chatChargeKey,
+      }),
+      signal: handlers.signal,
     });
-    if (preRes.ok) {
-      const ledgerPre = (await preRes.json()) as {
-        remoteCredits?: number;
-        availableBeforeLocalModule?: number;
-      };
-      if (typeof ledgerPre.remoteCredits === 'number') {
-        remoteCreditsBefore = ledgerPre.remoteCredits;
-      }
-      if (typeof ledgerPre.availableBeforeLocalModule === 'number') {
-        effectiveAvailableBefore = Math.max(
-          0,
-          ledgerPre.availableBeforeLocalModule - localModuleDeduction,
-        );
-      }
-    }
-  } catch {
-    // Proceed cleanly even if preflight ledger check is unreachable
-  }
 
-  if (effectiveAvailableBefore !== undefined && effectiveAvailableBefore < 1) {
-    throw new MedPilotApiError({
-      message: 'Insufficient credits. Sending a new chat message costs 1 credit.',
-      status: 402,
-      code: 'INSUFFICIENT_CREDITS',
-    });
-  }
-
-  const headers = buildApiHeaders({
-    accessToken,
-    acceptStream: true,
-    idempotencyKey: chatChargeKey,
-  });
-
-  const response = await fetch(endpoint, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({
-      action: 'chat.send',
-      payload: { ...payload, stream: true },
-    }),
-    signal: handlers.signal,
-  });
+  let response = await sendChatRequest(accessToken);
 
   if (response.status === 401) {
     const refreshed = await refreshCurrentSession();
-    if (!refreshed) {
+    if (!refreshed?.accessToken) {
       saveStoredSession(null);
       onSessionExpiredHandler?.();
       throw new MedPilotApiError({
@@ -506,77 +445,31 @@ export async function streamChatAction(
         isSessionExpired: true,
       });
     }
+    accessToken = refreshed.accessToken;
+    response = await sendChatRequest(accessToken);
   }
 
-  // If upstream returned 402 (e.g. free upstream credits exhausted) while user has paid Selar credits,
-  // execute via authenticated local STG Gemini chat endpoint and charge 1 credit atomically.
-  if (response.status === 402) {
-    const fbRes = await fetch('/api/ai/chat-fallback', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${accessToken}`,
-      },
-      body: JSON.stringify({
-        message: payload.message,
-        chargeKey: chatChargeKey,
-        localModuleDeduction,
-      }),
-      signal: handlers.signal,
-    });
-    const fbJson = (await fbRes.json().catch(() => ({}))) as {
-      assistantMessage?: ChatMessage;
-      credits?: { charged: number; balance: number };
+  if (!response.ok) {
+    const errBody = (await response.json().catch(() => ({}))) as {
       error?: string;
+      message?: string;
+      code?: string;
     };
-    if (!fbRes.ok || !fbJson.assistantMessage) {
-      throw new MedPilotApiError({
-        message:
-          fbJson.error ||
-          'Insufficient credits. Sending a new chat message costs 1 credit.',
-        status: fbRes.status === 402 ? 402 : fbRes.status || 402,
-        code: fbRes.status === 402 ? 'INSUFFICIENT_CREDITS' : 'CHAT_ERROR',
-      });
-    }
-
-    const msg = fbJson.assistantMessage;
-    const convId = payload.conversationId || `local-conv-${Date.now()}`;
-    handlers.onDelta(msg.content);
-    handlers.onDone?.({
-      conversationId: convId,
-      assistantMessageId: msg.id,
-      credits: fbJson.credits,
+    throw new MedPilotApiError({
+      message:
+        errBody.error ||
+        errBody.message ||
+        (response.status === 402
+          ? 'Insufficient credits. Sending a new chat message costs 1 credit.'
+          : `Unable to complete AI chat request (HTTP ${response.status}).`),
+      status: response.status,
+      code:
+        errBody.code ||
+        (response.status === 402 ? 'INSUFFICIENT_CREDITS' : 'CHAT_ERROR'),
     });
-    invalidateProfileAndCreditsCache();
-    return {
-      conversationId: convId,
-      assistantMessage: msg,
-      credits: fbJson.credits,
-    };
   }
 
   const contentType = response.headers.get('content-type') || '';
-
-  const recordChatCreditOnServer = async (remoteCharged?: number) => {
-    try {
-      await fetch('/api/credits/chat-charge', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${accessToken}`,
-        },
-        body: JSON.stringify({
-          chargeKey: chatChargeKey,
-          remoteCharged: remoteCharged ?? 0,
-          ...(remoteCreditsBefore !== undefined ? { remoteCreditsBefore } : {}),
-          localModuleDeduction,
-        }),
-      });
-    } catch {
-      // Ignore if local charge endpoint unavailable
-    }
-    invalidateProfileAndCreditsCache();
-  };
 
   if (!contentType.includes('text/event-stream')) {
     const json = await response.json();
@@ -603,7 +496,10 @@ export async function streamChatAction(
       insufficientEvidence: envelope.data.insufficientEvidence,
     };
 
-    await recordChatCreditOnServer(envelope.data.credits?.charged);
+    if (typeof envelope.data.credits?.balance === 'number') {
+      cachedEffectiveCredits = envelope.data.credits.balance;
+    }
+    invalidateProfileAndCreditsCache();
 
     handlers.onDelta(msg.content);
     handlers.onDone?.({
@@ -686,8 +582,11 @@ export async function streamChatAction(
         }
         if (parsedData.credits && typeof parsedData.credits === 'object') {
           creditsInfo = parsedData.credits as { balance: number; charged: number };
+          if (typeof creditsInfo.balance === 'number') {
+            cachedEffectiveCredits = creditsInfo.balance;
+          }
         }
-        await recordChatCreditOnServer(creditsInfo?.charged);
+        invalidateProfileAndCreditsCache();
         handlers.onDone?.({
           conversationId: resolvedConversationId,
           assistantMessageId,
@@ -1048,6 +947,76 @@ async function syncModulePricingFromServer(force = false): Promise<void> {
   return modulePricingSyncInFlight;
 }
 
+const subtopicModuleIdMap = new Map<string, string>();
+
+async function callLocalApiJson<T>(
+  path: string,
+  init: {
+    method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
+    body?: unknown;
+    requireAuth?: boolean;
+  } = {},
+  retriedRefresh = false,
+): Promise<T> {
+  const requireAuth = init.requireAuth !== false;
+  const token = requireAuth ? await resolveValidAccessToken(retriedRefresh) : null;
+  if (requireAuth && !token) {
+    throw new MedPilotApiError({
+      message: 'Authentication required. Please sign in to continue.',
+      status: 401,
+      code: 'UNAUTHORIZED',
+      isSessionExpired: true,
+    });
+  }
+
+  const res = await fetch(path, {
+    method: init.method ?? 'GET',
+    headers: {
+      Accept: 'application/json',
+      ...(init.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
+    cache: 'no-store',
+  });
+
+  if (res.status === 401 && !retriedRefresh && requireAuth) {
+    const refreshed = await refreshCurrentSession();
+    if (refreshed?.accessToken) {
+      return callLocalApiJson<T>(path, init, true);
+    }
+    saveStoredSession(null);
+    onSessionExpiredHandler?.();
+  }
+
+  const parsed = await parseLocalApiJson<Record<string, unknown>>(res);
+  if (!res.ok) {
+    const code =
+      typeof parsed?.code === 'string'
+        ? parsed.code
+        : res.status === 401
+        ? 'UNAUTHORIZED'
+        : res.status === 402
+        ? 'PAYMENT_REQUIRED'
+        : res.status === 403
+        ? 'FORBIDDEN'
+        : 'API_ERROR';
+    const message =
+      (typeof parsed?.error === 'string' && parsed.error) ||
+      (typeof parsed?.message === 'string' && parsed.message) ||
+      `Request failed (HTTP ${res.status}).`;
+    throw new MedPilotApiError({
+      message,
+      status: res.status,
+      code,
+      isSessionExpired: res.status === 401,
+      details: parsed ?? undefined,
+    });
+  }
+
+  return (parsed ?? {}) as T;
+}
+
 async function pushModulePricingToServer(input: {
   moduleId: string;
   title?: string | null;
@@ -1058,34 +1027,28 @@ async function pushModulePricingToServer(input: {
   updatedAt?: string;
 }): Promise<void> {
   if (typeof fetch !== 'function') return;
-  try {
-    const res = await fetch(getModulePricingEndpointUrl(), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(input),
-    });
-    if (!res.ok) return;
-    const data = (await res.json()) as {
-      overrides?: Record<string, ModulePricingOverride>;
-    } | null;
-    if (data?.overrides && typeof data.overrides === 'object') {
-      mergeServerModulePricingOverrides(data.overrides);
-      lastModulePricingSyncAt = Date.now();
-    }
-  } catch {
-    // Ignore when local Express endpoint is unavailable
+  const data = await callLocalApiJson<{
+    overrides?: Record<string, ModulePricingOverride>;
+  }>(getModulePricingEndpointUrl(), {
+    method: 'POST',
+    body: input,
+    requireAuth: true,
+  });
+  if (data?.overrides && typeof data.overrides === 'object') {
+    mergeServerModulePricingOverrides(data.overrides);
+    lastModulePricingSyncAt = Date.now();
   }
 }
 
 async function deleteModulePricingFromServer(moduleId: string): Promise<void> {
   if (typeof fetch !== 'function' || !moduleId.trim()) return;
-  try {
-    await fetch(getModulePricingEndpointUrl(`/${encodeURIComponent(moduleId.trim())}`), {
+  await callLocalApiJson<{ ok?: boolean }>(
+    getModulePricingEndpointUrl(`/${encodeURIComponent(moduleId.trim())}`),
+    {
       method: 'DELETE',
-    });
-  } catch {
-    // Ignore when local Express endpoint is unavailable
-  }
+      requireAuth: true,
+    },
+  );
 }
 
 type AttemptMetaRecord = {
@@ -1868,7 +1831,6 @@ export const medPilotApi = {
       effectiveIsAdmin ? 'admin' : effectiveRoles[0] || normalized.role
     ) as UserRole;
 
-    const localModuleDeduction = getUserModuleCreditDeduction(normalized.id || cachedUserId);
     const syncedRemoteCredits =
       creditSnap.syncedAny && creditSnap.remoteCredits !== null
         ? creditSnap.remoteCredits
@@ -1877,7 +1839,6 @@ export const medPilotApi = {
       remoteCredits: syncedRemoteCredits,
       verifiedPurchasedCredits: creditSnap.verifiedPurchasedCredits,
       serverSpentCredits: creditSnap.serverSpentCredits,
-      localModuleDeduction,
     });
     const effectiveCredits = Math.max(0, baseEffectiveCredits + creditSnap.creditDelta);
     cachedEffectiveCredits = effectiveCredits;
@@ -1927,7 +1888,6 @@ export const medPilotApi = {
                       : normalized.creditDetails.balance ?? normalized.credits,
                   verifiedPurchasedCredits: creditSnap.verifiedPurchasedCredits,
                   serverSpentCredits: creditSnap.serverSpentCredits,
-                  localModuleDeduction,
                 }) + creditSnap.creditDelta,
               ),
               available: effectiveCredits,
@@ -1954,16 +1914,42 @@ export const medPilotApi = {
   getReputationSummary: (userId?: string | null, email?: string | null): ReputationSummary =>
     getUserReputationSummary(userId ?? cachedUserId, new Date(), email),
 
-  claimDailyStreak: (input: {
+  claimDailyStreak: async (input: {
     userId?: string | null;
     email?: string | null;
     location: StreakCheckInLocation;
-  }) =>
-    claimDailyStreakCheckIn({
-      userId: input.userId ?? cachedUserId,
-      email: input.email,
-      location: input.location,
-    }),
+  }) => {
+    const res = await callLocalApiJson<{
+      ok?: boolean;
+      alreadyClaimed: boolean;
+      streakDay: number;
+      meritsAwarded: number;
+      milestoneBonus: number;
+      reputationDelta: number;
+      bucket?: UserReputationBucket;
+      summary: ReputationSummary;
+    }>('/api/reputation-streak/claim', {
+      method: 'POST',
+      body: { location: input.location },
+      requireAuth: true,
+    });
+    if (res.bucket) {
+      applyServerReputationBucket(
+        input.userId ?? cachedUserId,
+        res.bucket,
+        input.email,
+        new Date(),
+      );
+    }
+    return {
+      alreadyClaimed: Boolean(res.alreadyClaimed),
+      streakDay: Number(res.streakDay ?? res.summary?.streak?.currentStreak ?? 1),
+      meritsAwarded: Number(res.meritsAwarded) || 0,
+      milestoneBonus: Number(res.milestoneBonus) || 0,
+      reputationDelta: Number(res.reputationDelta) || 0,
+      summary: res.summary,
+    };
+  },
 
   getLeaderboard: (limit = 20) =>
     callApi<{ leaderboard: LeaderboardEntry[] }>('profile.leaderboard', { limit }, { dedupe: true }),
@@ -1977,8 +1963,6 @@ export const medPilotApi = {
       ),
       fetchServerCreditSnapshot(),
     ]);
-    const uid = cachedUserId;
-    const localModuleDeduction = getUserModuleCreditDeduction(uid);
     const syncedRemote =
       creditSnap.syncedAny && creditSnap.remoteCredits !== null ? creditSnap.remoteCredits : null;
     const rawAvailable = syncedRemote ?? res.credits?.available ?? res.credits?.balance ?? 0;
@@ -1989,7 +1973,6 @@ export const medPilotApi = {
         remoteCredits: rawAvailable,
         verifiedPurchasedCredits: creditSnap.verifiedPurchasedCredits,
         serverSpentCredits: creditSnap.serverSpentCredits,
-        localModuleDeduction,
       }) + creditSnap.creditDelta,
     );
     const balance = Math.max(
@@ -1998,15 +1981,13 @@ export const medPilotApi = {
         remoteCredits: rawBalance,
         verifiedPurchasedCredits: creditSnap.verifiedPurchasedCredits,
         serverSpentCredits: creditSnap.serverSpentCredits,
-        localModuleDeduction,
       }) + creditSnap.creditDelta,
     );
     cachedEffectiveCredits = available;
 
     const remoteTx = Array.isArray(res.transactions) ? res.transactions : [];
-    const localTx = includeTransactions ? listUserLocalModuleTransactions(uid) : [];
     const serverTx = includeTransactions ? creditSnap.transactions : [];
-    const mergedTx = [...serverTx, ...localTx, ...remoteTx]
+    const mergedTx = [...serverTx, ...remoteTx]
       .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
       .slice(0, limit);
 
@@ -2250,17 +2231,13 @@ export const medPilotApi = {
         message: 'Authentication required.',
       });
     }
-    const localModuleDeduction = getUserModuleCreditDeduction(cachedUserId);
     const res = await fetch('/api/cases/unlock', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({
-        caseId,
-        localModuleDeduction,
-      }),
+      body: JSON.stringify({ caseId }),
     });
     const body = await parseLocalApiJson<{
       case?: ClinicalCaseRecord;
@@ -2500,124 +2477,52 @@ export const medPilotApi = {
     };
   },
 
-  // Learning Modules (synced with backend + paid module pricing/verbatim store)
-  listModules: async (userId?: string | null): Promise<{ modules: LearningModuleSummary[] }> => {
-    if (initialModuleSyncPromise) {
-      await initialModuleSyncPromise.catch(() => undefined);
-    }
-    const uid = userId ?? cachedUserId;
+  // Learning Modules (server-authoritative PostgreSQL endpoints with paywalls & grading)
+  listModules: async (_userId?: string | null): Promise<{ modules: LearningModuleSummary[] }> => {
     const [, res] = await Promise.all([
-      syncModulePricingFromServer(),
-      callApi<{ modules?: unknown[] }>('learning.modules.list', {}, { dedupe: true }),
+      syncModulePricingFromServer().catch(() => undefined),
+      callLocalApiJson<{ modules?: unknown[] }>('/api/modules/catalog', {
+        method: 'GET',
+        requireAuth: true,
+      }),
     ]);
-    const remoteList = Array.isArray(res.modules) ? res.modules.map(normalizeModuleSummary) : [];
 
-    const enrichedRemote: LearningModuleSummary[] = remoteList.map((mod) => {
-      const verbatim = findMatchingVerbatimModule({
-        id: mod.id,
-        title: mod.title,
-        sourceFileName: mod.sourceFileName,
-      });
-      const resolvedSourceFile = mod.sourceFileName ?? verbatim?.sourceFileName ?? null;
-      const override = getModulePricingOverride({
-        id: mod.id,
-        title: mod.title,
-        sourceFileName: resolvedSourceFile,
-      });
-      const baseCounts = verbatim
-        ? buildLocalModuleSummary(verbatim, uid)
-        : mod;
-
-      const difficulty = override?.difficulty ?? mod.difficulty ?? verbatim?.difficulty ?? 'medium';
-      const isPaid =
-        override !== null
-          ? override.isPaid
-          : Boolean(mod.isPaid || verbatim?.isPaid);
-      const topicCount = verbatim ? verbatim.topicCount : mod.topicCount;
-      const subtopicCount = verbatim ? verbatim.subtopicCount : mod.subtopicCount;
-      const quizQuestionCount = verbatim ? verbatim.quizQuestionCount : mod.quizQuestionCount;
-      const creditCost = isPaid
-        ? resolveEffectiveModuleCreditCost({
-            isPaid: true,
-            explicitCreditCost: override?.creditCost ?? (mod.creditCost || verbatim?.creditCost),
-            topicCount,
-            subtopicCount,
-            quizQuestionCount,
+    const normalizedList = Array.isArray(res.modules)
+      ? res.modules.map(normalizeModuleSummary).map((mod) => {
+          const override = getModulePricingOverride({
+            id: mod.id,
+            title: mod.title,
+            sourceFileName: mod.sourceFileName,
+          });
+          if (!override) return mod;
+          const difficulty = override.difficulty ?? mod.difficulty ?? 'medium';
+          const isPaid = override.isPaid;
+          const creditCost = isPaid
+            ? resolveEffectiveModuleCreditCost({
+                isPaid: true,
+                explicitCreditCost: override.creditCost ?? mod.creditCost,
+                topicCount: mod.topicCount,
+                subtopicCount: mod.subtopicCount,
+                quizQuestionCount: mod.quizQuestionCount,
+                difficulty,
+              })
+            : 0;
+          return {
+            ...mod,
             difficulty,
-          })
-        : 0;
-      // Only trust backend isPurchased when the backend itself knew the module was paid;
-      // otherwise a free backend row (`is_paid: false`) synthesizes `isPurchased: true` and would bypass overrides.
-      const isServerPurchased = mod.isPaid ? Boolean(mod.isPurchased) : false;
-      const isPurchased =
-        !isPaid ||
-        creditCost <= 0 ||
-        isServerPurchased ||
-        hasUserPurchasedModule(uid, mod.id, {
-          title: mod.title,
-          sourceFileName: resolvedSourceFile,
-        });
-
-      return {
-        ...mod,
-        ...(resolvedSourceFile ? { sourceFileName: resolvedSourceFile } : {}),
-        ...(verbatim
-          ? {
-              description: verbatim.description || mod.description,
-              topicCount: baseCounts.topicCount,
-              completedTopics: Math.max(mod.completedTopics ?? 0, baseCounts.completedTopics ?? 0),
-              subtopicCount: baseCounts.subtopicCount,
-              completedSubtopics: Math.max(mod.completedSubtopics, baseCounts.completedSubtopics),
-              completionPercent: Math.max(mod.completionPercent, baseCounts.completionPercent),
-              quizQuestionCount: baseCounts.quizQuestionCount,
-              bestQuizScore: mod.bestQuizScore ?? baseCounts.bestQuizScore,
-              quizPassed: mod.quizPassed ?? baseCounts.quizPassed,
-            }
-          : {}),
-        difficulty,
-        isPaid,
-        creditCost,
-        isPurchased,
-      };
-    });
-
-    const remoteKeys = new Set(
-      enrichedRemote
-        .flatMap((m) => [
-          m.id,
-          normalizeModuleSourceKey(m.sourceFileName),
-          normalizeModuleTitleKey(m.title),
-        ])
-        .filter(Boolean),
-    );
-
-    const localPublished = readAllLocalModules()
-      .filter((m) => m.isPublished)
-      .filter((m) => {
-        const srcKey = normalizeModuleSourceKey(m.sourceFileName);
-        const titleKey = normalizeModuleTitleKey(m.title);
-        return (
-          !remoteKeys.has(m.id) &&
-          (!srcKey || !remoteKeys.has(srcKey)) &&
-          (!titleKey || !remoteKeys.has(titleKey))
-        );
-      })
-      .map((m) => buildLocalModuleSummary(m, uid));
-
-    const combined = [...enrichedRemote, ...localPublished].sort(
-      (a, b) => (a.sort_order ?? 99) - (b.sort_order ?? 99),
-    );
+            isPaid,
+            creditCost,
+            isPurchased: !isPaid || creditCost <= 0 ? true : Boolean(mod.isPurchased),
+          };
+        })
+      : [];
 
     remoteModuleSummariesCache.clear();
-    for (const item of combined) {
+    for (const item of normalizedList) {
       remoteModuleSummariesCache.set(item.id, item);
     }
 
-    if (uid) {
-      void syncCurrentUserActivityToServer(uid);
-    }
-
-    return { modules: combined };
+    return { modules: normalizedList };
   },
 
   getModuleAccessSummary: (moduleId: string): LearningModuleSummary | null => {
@@ -2634,406 +2539,142 @@ export const medPilotApi = {
     creditsSpent: number;
     remainingCredits: number;
   }> => {
-    const uid = input.userId ?? cachedUserId;
-    let summary = remoteModuleSummariesCache.get(input.moduleId);
-    if (!summary) {
-      try {
-        const listRes = await medPilotApi.listModules(uid);
-        summary = listRes.modules.find((m) => m.id === input.moduleId);
-      } catch {
-        // Fallback to local summary check below
-      }
-    }
-
-    if (!summary) {
-      const localMod = findMatchingVerbatimModule({ id: input.moduleId });
-      if (localMod) {
-        summary = buildLocalModuleSummary(localMod, uid);
-      }
-    }
-
-    const fallbackSummary: LearningModuleSummary = summary ?? {
-      id: input.moduleId,
-      title: 'Paid Learning Module',
-      description: '',
-      isPaid: true,
-      isPurchased: false,
-      creditCost: 1,
-      subtopicCount: 0,
-      completedSubtopics: 0,
-      completionPercent: 0,
-      quizQuestionCount: 0,
-    };
-
+    const unlockPath = `/api/modules/${encodeURIComponent(input.moduleId)}/unlock`;
+    let raw: Record<string, unknown>;
     try {
-      let raw: unknown;
-      try {
-        raw = await callApi<unknown>(
-          'learning.module.purchase',
-          { moduleId: input.moduleId },
-          { idempotent: true },
-        );
-      } catch (purchaseErr) {
-        const isCreditErr =
-          purchaseErr instanceof MedPilotApiError && purchaseErr.status === 402;
-        if (isCreditErr && typeof fetch === 'function') {
-          const synced = await medPilotApi.syncSelarUpstream().catch(() => null);
-          if (synced && synced.syncedCount > 0) {
-            raw = await callApi<unknown>(
-              'learning.module.purchase',
-              { moduleId: input.moduleId },
-              { idempotent: true },
-            );
-          } else {
-            invalidateProfileAndCreditsCache();
-            throw purchaseErr;
-          }
-        } else {
-          throw purchaseErr;
-        }
-      }
-      const normalized = normalizeModulePurchaseResponse(raw);
-      if (normalized.remainingCredits !== undefined) {
-        cachedEffectiveCredits = Math.max(
-          0,
-          normalized.remainingCredits - getUserModuleCreditDeduction(uid),
-        );
-      }
-      recordPurchasedModuleCache({
-        userId: uid,
-        moduleId: input.moduleId,
-        moduleTitle: normalized.module?.title ?? fallbackSummary.title,
-        creditsSpent: normalized.creditsSpent,
-        difficulty: normalized.module?.difficulty ?? fallbackSummary.difficulty,
-        topicCount: normalized.module?.topicCount ?? fallbackSummary.topicCount,
-        subtopicCount: normalized.module?.subtopicCount ?? fallbackSummary.subtopicCount,
+      raw = await callLocalApiJson<Record<string, unknown>>(unlockPath, {
+        method: 'POST',
+        body: {},
+        requireAuth: true,
       });
-
-      const updated: LearningModuleSummary = {
-        ...fallbackSummary,
-        ...(normalized.module ?? {}),
-        isPurchased: true,
-      };
-      remoteModuleSummariesCache.set(input.moduleId, updated);
-      void syncCurrentUserActivityToServer(uid, true);
-      return {
-        module: updated,
-        alreadyPurchased: normalized.alreadyPurchased,
-        creditsSpent: normalized.creditsSpent,
-        remainingCredits: normalized.remainingCredits ?? cachedEffectiveCredits ?? 0,
-      };
     } catch (err) {
-      const isUnsupported =
-        err instanceof MedPilotApiError &&
-        (err.code === 'UNKNOWN_ACTION' || err.status === 404 || err.status === 400);
-      if (!isUnsupported) {
+      const isCreditErr = err instanceof MedPilotApiError && err.status === 402;
+      if (isCreditErr && typeof fetch === 'function') {
+        const synced = await medPilotApi.syncSelarUpstream().catch(() => null);
+        if (synced && synced.syncedCount > 0) {
+          raw = await callLocalApiJson<Record<string, unknown>>(unlockPath, {
+            method: 'POST',
+            body: {},
+            requireAuth: true,
+          });
+        } else {
+          invalidateProfileAndCreditsCache();
+          throw err;
+        }
+      } else {
         throw err;
       }
-
-      const localResult = purchaseModuleLocally({
-        module: fallbackSummary,
-        userId: uid,
-        availableCredits: input.availableCredits ?? cachedEffectiveCredits ?? 0,
-      });
-      cachedEffectiveCredits = localResult.remainingCredits;
-      remoteModuleSummariesCache.set(input.moduleId, localResult.module);
-      void syncCurrentUserActivityToServer(uid, true);
-      return localResult;
     }
+
+    const normalized = normalizeModulePurchaseResponse(raw);
+    if (normalized.remainingCredits !== undefined) {
+      cachedEffectiveCredits = normalized.remainingCredits;
+    }
+    invalidateProfileAndCreditsCache();
+
+    const cached = remoteModuleSummariesCache.get(input.moduleId);
+    const updated: LearningModuleSummary = {
+      ...(cached ?? {
+        id: input.moduleId,
+        title: 'Paid Learning Module',
+        description: '',
+        isPaid: true,
+        isPurchased: true,
+        creditCost: 1,
+        subtopicCount: 0,
+        completedSubtopics: 0,
+        completionPercent: 0,
+        quizQuestionCount: 0,
+      }),
+      ...(normalized.module ?? {}),
+      isPurchased: true,
+    };
+    remoteModuleSummariesCache.set(input.moduleId, updated);
+
+    return {
+      module: updated,
+      alreadyPurchased: normalized.alreadyPurchased,
+      creditsSpent: normalized.creditsSpent,
+      remainingCredits: normalized.remainingCredits ?? cachedEffectiveCredits ?? 0,
+    };
   },
 
   getModuleDetail: async (
     moduleId: string,
     userId?: string | null,
-    options?: { bypassPaymentGate?: boolean },
   ): Promise<LearningModuleDetailResponse> => {
     const uid = userId ?? cachedUserId;
-    const bypassGate = Boolean(options?.bypassPaymentGate);
-
-    await syncModulePricingFromServer();
-
-    // Enforce payment gate from cached summary or pricing registry before revealing content
-    let cachedSummary = remoteModuleSummariesCache.get(moduleId);
-    if (!cachedSummary) {
-      const listRes = await medPilotApi.listModules(uid).catch(() => null);
-      cachedSummary = listRes?.modules.find((m) => m.id === moduleId);
-    }
-
-    const preOverride = getModulePricingOverride({
-      id: moduleId,
-      title: cachedSummary?.title,
-      sourceFileName: cachedSummary?.sourceFileName,
-    });
-    if (cachedSummary && preOverride) {
-      const nextPaid = preOverride.isPaid;
-      const nextCost = nextPaid
-        ? resolveEffectiveModuleCreditCost({
-            isPaid: true,
-            explicitCreditCost: preOverride.creditCost,
-            topicCount: cachedSummary.topicCount,
-            subtopicCount: cachedSummary.subtopicCount,
-            quizQuestionCount: cachedSummary.quizQuestionCount,
-            difficulty: preOverride.difficulty,
-          })
-        : 0;
-      const prePurchased =
-        !nextPaid ||
-        nextCost <= 0 ||
-        (cachedSummary.isPaid ? Boolean(cachedSummary.isPurchased) : false) ||
-        hasUserPurchasedModule(uid, moduleId, {
-          title: cachedSummary.title,
-          sourceFileName: cachedSummary.sourceFileName,
-        });
-      cachedSummary = {
-        ...cachedSummary,
-        difficulty: preOverride.difficulty,
-        isPaid: nextPaid,
-        creditCost: nextCost,
-        isPurchased: prePurchased,
-      };
-    }
-
-    if (
-      !bypassGate &&
-      cachedSummary &&
-      cachedSummary.isPaid &&
-      (cachedSummary.creditCost ?? 0) > 0 &&
-      !cachedSummary.isPurchased
-    ) {
-      throw new ModulePaymentRequiredError(cachedSummary, cachedSummary.creditCost ?? 1);
-    }
-
-    const verbatimMatch = findMatchingVerbatimModule({
-      id: moduleId,
-      title: cachedSummary?.title,
-      sourceFileName: cachedSummary?.sourceFileName,
-    });
-
-    if (verbatimMatch && (moduleId.startsWith('seed-') || moduleId.startsWith('local-mod:'))) {
-      const localDetail = getLocalModuleDetail(verbatimMatch.id, uid, {
-        bypassPaymentGate: bypassGate,
-        includeDrafts: bypassGate,
-      });
-      if (localDetail) return localDetail;
-    }
-
     try {
-      const res = await callApi<unknown>('learning.module.get', { moduleId }, { dedupe: true });
-      const normalized = normalizeModuleDetail(res);
-
-      // Protect verbatim rich courses from backend Mistral summarization while keeping backend progress
-      const matchedVerbatim =
-        verbatimMatch ??
-        findMatchingVerbatimModule({
-          id: normalized.module.id || moduleId,
-          title: normalized.module.title,
-          sourceFileName: cachedSummary?.sourceFileName,
-        });
-
-      const resolvedSourceFile =
-        matchedVerbatim?.sourceFileName ?? cachedSummary?.sourceFileName ?? null;
-      const override = getModulePricingOverride({
-        id: moduleId,
-        title: normalized.module.title,
-        sourceFileName: resolvedSourceFile,
-      });
-      const isPaid =
-        override !== null
-          ? override.isPaid
-          : Boolean(normalized.module.isPaid || matchedVerbatim?.isPaid);
-      const creditCost = isPaid
-        ? resolveEffectiveModuleCreditCost({
-            isPaid: true,
-            explicitCreditCost:
-              override?.creditCost ??
-              (normalized.module.creditCost || matchedVerbatim?.creditCost),
-            topicCount: matchedVerbatim?.topicCount ?? normalized.progress.topicCount,
-            subtopicCount: matchedVerbatim?.subtopicCount ?? normalized.progress.subtopicCount,
-            quizQuestionCount: matchedVerbatim?.quizQuestionCount,
-            difficulty: override?.difficulty ?? normalized.module.difficulty ?? matchedVerbatim?.difficulty,
-          })
-        : 0;
-      const isServerPurchased = normalized.module.isPaid
-        ? Boolean(normalized.module.isPurchased)
-        : false;
-      const isPurchased =
-        !isPaid ||
-        creditCost <= 0 ||
-        isServerPurchased ||
-        hasUserPurchasedModule(uid, moduleId, {
-          title: normalized.module.title,
-          sourceFileName: resolvedSourceFile,
-        });
-
-      if (!bypassGate && isPaid && creditCost > 0 && !isPurchased) {
-        const lockedSummary: LearningModuleSummary = cachedSummary ?? {
-          id: moduleId,
-          title: normalized.module.title,
-          description: normalized.module.description,
-          difficulty: override?.difficulty ?? normalized.module.difficulty ?? 'hard',
-          isPaid: true,
-          creditCost,
-          isPurchased: false,
-          topicCount: matchedVerbatim?.topicCount ?? normalized.progress.topicCount,
-          subtopicCount: matchedVerbatim?.subtopicCount ?? normalized.progress.subtopicCount,
-          completedSubtopics: normalized.progress.completedSubtopics,
-          completionPercent: normalized.progress.completionPercent,
-          quizQuestionCount: matchedVerbatim?.quizQuestionCount ?? 0,
-        };
-        throw new ModulePaymentRequiredError(lockedSummary, creditCost);
+      const raw = await callLocalApiJson<unknown>(
+        `/api/modules/${encodeURIComponent(moduleId)}/content`,
+        { method: 'GET', requireAuth: true },
+      );
+      const normalized = normalizeModuleDetail(raw);
+      for (const topic of normalized.topics) {
+        for (const sub of topic.subtopics) {
+          subtopicModuleIdMap.set(sub.id, normalized.module.id || moduleId);
+        }
       }
-
-      if (matchedVerbatim && matchedVerbatim.topics.length > 0) {
-        const localDetail = getLocalModuleDetail(matchedVerbatim.id, uid, {
-          bypassPaymentGate: bypassGate,
-          includeDrafts: bypassGate,
-        });
-        const completionMap = getUserSubtopicCompletionMap(uid);
-        const mergedTopics = applySubtopicProgressToTopics(matchedVerbatim.topics, completionMap);
-        return {
-          module: {
-            ...normalized.module,
-            id: normalized.module.id || moduleId,
-            title: matchedVerbatim.title,
-            description: matchedVerbatim.description || normalized.module.description,
-            difficulty: override?.difficulty ?? matchedVerbatim.difficulty ?? normalized.module.difficulty,
-            isPaid,
-            creditCost,
-            isPurchased,
-          },
-          topics: mergedTopics,
-          progress: localDetail?.progress ?? normalized.progress,
-          quiz: localDetail?.quiz ?? normalized.quiz,
-        };
-      }
-
-      return {
-        ...normalized,
-        module: {
-          ...normalized.module,
-          difficulty: override?.difficulty ?? normalized.module.difficulty,
-          isPaid,
-          creditCost,
-          isPurchased,
-        },
-      };
+      return normalized;
     } catch (err) {
-      const paymentInfo = extractModulePaymentRequiredFromError(err);
-      if (!bypassGate && paymentInfo.isPaymentRequired) {
-        const summary = paymentInfo.moduleSummary ?? cachedSummary ?? {
+      if (err instanceof MedPilotApiError && err.status === 402) {
+        let summary = remoteModuleSummariesCache.get(moduleId);
+        if (!summary) {
+          const listRes = await medPilotApi.listModules(uid).catch(() => null);
+          summary = listRes?.modules.find((m) => m.id === moduleId);
+        }
+        const detailsObj =
+          err.details && typeof err.details === 'object'
+            ? (err.details as Record<string, unknown>)
+            : null;
+        const requiredCredits = Number(detailsObj?.requiredCredits ?? summary?.creditCost ?? 1) || 1;
+        const lockedSummary: LearningModuleSummary = summary ?? {
           id: moduleId,
           title: 'Paid Learning Module',
           description: '',
           isPaid: true,
           isPurchased: false,
-          creditCost: paymentInfo.creditCost ?? 1,
+          creditCost: requiredCredits,
           subtopicCount: 0,
           completedSubtopics: 0,
           completionPercent: 0,
           quizQuestionCount: 0,
         };
-        throw new ModulePaymentRequiredError(
-          summary,
-          paymentInfo.creditCost ?? summary.creditCost ?? 1,
-        );
-      }
-
-      if (verbatimMatch) {
-        const localDetail = getLocalModuleDetail(verbatimMatch.id, uid, {
-          bypassPaymentGate: bypassGate,
-          includeDrafts: bypassGate,
-        });
-        if (localDetail) return localDetail;
+        throw new ModulePaymentRequiredError(lockedSummary, requiredCredits);
       }
       throw err;
     }
   },
 
-  completeSubtopic: async (subtopicId: string, completed = true, userId?: string | null) => {
-    const uid = userId ?? cachedUserId;
-    const localProgress = completeModuleSubtopicLocally(uid, subtopicId, completed);
-    const parentLocalMod = readAllLocalModules().find((m) =>
-      m.topics.some((t) => t.subtopics.some((s) => s.id === subtopicId)),
-    );
-    const parentSummary =
-      (parentLocalMod ? remoteModuleSummariesCache.get(parentLocalMod.id) : undefined) ??
-      Array.from(remoteModuleSummariesCache.values()).find((m) =>
-        parentLocalMod ? m.id === parentLocalMod.id : false,
-      );
+  completeSubtopic: async (subtopicId: string, completed = true, _userId?: string | null) => {
+    const resolvedModuleId = subtopicModuleIdMap.get(subtopicId) || 'auto';
+    const res = await callLocalApiJson<{
+      progress: {
+        completedTopics?: number;
+        topicCount?: number;
+        completedSubtopics: number;
+        subtopicCount: number;
+        completionPercent: number;
+      };
+    }>(`/api/modules/${encodeURIComponent(resolvedModuleId)}/subtopic-complete`, {
+      method: 'POST',
+      body: { subtopicId, completed },
+      requireAuth: true,
+    });
 
-    const isLocalSubtopicId =
-      subtopicId.startsWith('ddx-ghana-') ||
-      subtopicId.startsWith('ppsd-ghana-') ||
-      subtopicId.startsWith('c02-resp-') ||
-      subtopicId.startsWith('c03-gi-') ||
-      subtopicId.startsWith('c04-cv-') ||
-      subtopicId.startsWith('c05-endo-') ||
-      subtopicId.startsWith('c06-id-') ||
-      subtopicId.startsWith('c07-genpharm-') ||
-      subtopicId.startsWith('c08-classes-') ||
-      subtopicId.startsWith('c09-adr-') ||
-      subtopicId.startsWith('c10-ddi-') ||
-      subtopicId.startsWith('c11-abx-') ||
-      subtopicId.startsWith('c12-specpop-') ||
-      subtopicId.startsWith('local-');
-
-    const emitSubtopicProgress = async (prog?: {
-      completedSubtopics: number;
-      subtopicCount: number;
-      completionPercent: number;
-    }) => {
-      const modId = parentLocalMod?.id || parentSummary?.id || '';
-      const modTitle = parentLocalMod?.title || parentSummary?.title || 'Learning Module';
-      if (modId && prog) {
-        const existingSummary = remoteModuleSummariesCache.get(modId);
-        if (existingSummary) {
-          remoteModuleSummariesCache.set(modId, {
-            ...existingSummary,
-            completedSubtopics: Math.max(existingSummary.completedSubtopics, prog.completedSubtopics),
-            subtopicCount: Math.max(existingSummary.subtopicCount, prog.subtopicCount),
-            completionPercent: Math.max(existingSummary.completionPercent, prog.completionPercent),
-          });
-        }
+    if (resolvedModuleId !== 'auto' && res.progress) {
+      const existingSummary = remoteModuleSummariesCache.get(resolvedModuleId);
+      if (existingSummary) {
+        remoteModuleSummariesCache.set(resolvedModuleId, {
+          ...existingSummary,
+          completedSubtopics: res.progress.completedSubtopics,
+          subtopicCount: res.progress.subtopicCount,
+          completionPercent: res.progress.completionPercent,
+        });
       }
-      await sendAnalyticsTrack('module_subtopic_completed', {
-        subtopicId,
-        completed,
-        ...(modId ? { moduleId: modId, moduleTitle: modTitle } : {}),
-        ...(prog
-          ? {
-              completedSubtopics: prog.completedSubtopics,
-              subtopicCount: prog.subtopicCount,
-              completionPercent: prog.completionPercent,
-            }
-          : {}),
-      });
-      await syncCurrentUserActivityToServer(uid, true);
-    };
-
-    if (isLocalSubtopicId && localProgress) {
-      await emitSubtopicProgress(localProgress);
-      return { progress: localProgress };
     }
 
-    try {
-      const remoteRes = await callApi<{
-        progress: {
-          completedTopics?: number;
-          topicCount?: number;
-          completedSubtopics: number;
-          subtopicCount: number;
-          completionPercent: number;
-        };
-      }>('learning.subtopic.complete', { subtopicId, completed });
-      await emitSubtopicProgress(remoteRes.progress ?? localProgress ?? undefined);
-      return remoteRes;
-    } catch (err) {
-      if (localProgress) {
-        await emitSubtopicProgress(localProgress);
-        return { progress: localProgress };
-      }
-      throw err;
-    }
+    return res;
   },
 
   getModuleQuiz: async (
@@ -3041,106 +2682,39 @@ export const medPilotApi = {
     userId?: string | null,
   ): Promise<{ questions: ModuleQuizQuestion[] }> => {
     const uid = userId ?? cachedUserId;
-    await syncModulePricingFromServer();
-
-    let cachedSummary = remoteModuleSummariesCache.get(moduleId);
-    if (!cachedSummary) {
-      const listRes = await medPilotApi.listModules(uid).catch(() => null);
-      cachedSummary = listRes?.modules.find((m) => m.id === moduleId);
-    }
-
-    const preOverride = getModulePricingOverride({
-      id: moduleId,
-      title: cachedSummary?.title,
-      sourceFileName: cachedSummary?.sourceFileName,
-    });
-    if (preOverride?.isPaid) {
-      const cost = resolveEffectiveModuleCreditCost({
-        isPaid: true,
-        explicitCreditCost: preOverride.creditCost,
-        topicCount: cachedSummary?.topicCount,
-        subtopicCount: cachedSummary?.subtopicCount,
-        quizQuestionCount: cachedSummary?.quizQuestionCount,
-        difficulty: preOverride.difficulty,
-      });
-      const purchased =
-        cost <= 0 ||
-        (cachedSummary?.isPaid ? Boolean(cachedSummary.isPurchased) : false) ||
-        hasUserPurchasedModule(uid, moduleId, {
-          title: cachedSummary?.title,
-          sourceFileName: cachedSummary?.sourceFileName,
-        });
-      if (!purchased) {
-        const lockedSummary: LearningModuleSummary = cachedSummary ?? {
-          id: moduleId,
-          title: 'Paid Learning Module',
-          description: '',
-          difficulty: preOverride.difficulty,
-          isPaid: true,
-          creditCost: cost,
-          isPurchased: false,
-          subtopicCount: 0,
-          completedSubtopics: 0,
-          completionPercent: 0,
-          quizQuestionCount: 0,
-        };
-        throw new ModulePaymentRequiredError({ ...lockedSummary, isPaid: true, creditCost: cost, isPurchased: false }, cost);
-      }
-    }
-
-    if (
-      cachedSummary &&
-      cachedSummary.isPaid &&
-      (cachedSummary.creditCost ?? 0) > 0 &&
-      !cachedSummary.isPurchased
-    ) {
-      throw new ModulePaymentRequiredError(cachedSummary, cachedSummary.creditCost ?? 1);
-    }
-
-    const verbatimMatch = findMatchingVerbatimModule({
-      id: moduleId,
-      title: cachedSummary?.title,
-      sourceFileName: cachedSummary?.sourceFileName,
-    });
-    if (verbatimMatch && (verbatimMatch.quizQuestions?.length ?? 0) > 0) {
-      const localQuiz = getLocalModuleQuiz(verbatimMatch.id, uid);
-      if (localQuiz) {
-        return { questions: localQuiz };
-      }
-    }
-
     try {
-      const res = await callApi<unknown>(
-        'learning.moduleQuiz.get',
-        { moduleId },
-        { dedupe: true },
+      const raw = await callLocalApiJson<unknown>(
+        `/api/modules/${encodeURIComponent(moduleId)}/quiz`,
+        { method: 'GET', requireAuth: true },
       );
       return {
-        questions: normalizeModuleQuizQuestions(res),
+        questions: normalizeModuleQuizQuestions(raw),
       };
     } catch (err) {
-      const paymentInfo = extractModulePaymentRequiredFromError(err);
-      if (paymentInfo.isPaymentRequired) {
-        const summary = paymentInfo.moduleSummary ?? cachedSummary ?? {
+      if (err instanceof MedPilotApiError && err.status === 402) {
+        let summary = remoteModuleSummariesCache.get(moduleId);
+        if (!summary) {
+          const listRes = await medPilotApi.listModules(uid).catch(() => null);
+          summary = listRes?.modules.find((m) => m.id === moduleId);
+        }
+        const detailsObj =
+          err.details && typeof err.details === 'object'
+            ? (err.details as Record<string, unknown>)
+            : null;
+        const requiredCredits = Number(detailsObj?.requiredCredits ?? summary?.creditCost ?? 1) || 1;
+        const lockedSummary: LearningModuleSummary = summary ?? {
           id: moduleId,
           title: 'Paid Learning Module',
           description: '',
           isPaid: true,
           isPurchased: false,
-          creditCost: paymentInfo.creditCost ?? 1,
+          creditCost: requiredCredits,
           subtopicCount: 0,
           completedSubtopics: 0,
           completionPercent: 0,
           quizQuestionCount: 0,
         };
-        throw new ModulePaymentRequiredError(
-          summary,
-          paymentInfo.creditCost ?? summary.creditCost ?? 1,
-        );
-      }
-      if (verbatimMatch) {
-        const localQuiz = getLocalModuleQuiz(verbatimMatch.id, uid);
-        if (localQuiz) return { questions: localQuiz };
+        throw new ModulePaymentRequiredError(lockedSummary, requiredCredits);
       }
       throw err;
     }
@@ -3149,27 +2723,21 @@ export const medPilotApi = {
   submitModuleQuiz: async (
     moduleId: string,
     answers: Array<{ questionId: string; selectedIndex: number | null }>,
-    userId?: string | null,
+    _userId?: string | null,
   ) => {
-    const uid = userId ?? cachedUserId;
-    const cachedSummary = remoteModuleSummariesCache.get(moduleId);
-    const verbatimMatch = findMatchingVerbatimModule({
-      id: moduleId,
-      title: cachedSummary?.title,
-      sourceFileName: cachedSummary?.sourceFileName,
-    });
-    const resolvedTitle = cachedSummary?.title || verbatimMatch?.title || 'Learning Module';
-
-    const recordModuleQuizTelemetry = async (res: {
+    const res = await callLocalApiJson<{
       score: number;
       passed: boolean;
       results: ModuleQuizResultItem[];
       attemptNumber?: number;
-    }) => {
-      const correctCount = Array.isArray(res.results)
-        ? res.results.filter((r) => r.isCorrect).length
-        : 0;
-      const totalQuestions = Math.max(answers.length, res.results?.length ?? 0);
+    }>(`/api/modules/${encodeURIComponent(moduleId)}/quiz/submit`, {
+      method: 'POST',
+      body: { answers },
+      requireAuth: true,
+    });
+
+    if (answers.length > 1) {
+      const cachedSummary = remoteModuleSummariesCache.get(moduleId);
       if (cachedSummary) {
         remoteModuleSummariesCache.set(moduleId, {
           ...cachedSummary,
@@ -3180,151 +2748,23 @@ export const medPilotApi = {
           quizPassed: Boolean(cachedSummary.quizPassed || res.passed),
         });
       }
-      await sendAnalyticsTrack('module_quiz_submitted', {
-        attemptId: `mq-${moduleId}-${Date.now().toString(36)}`,
-        moduleId,
-        moduleTitle: resolvedTitle,
-        score: res.score,
-        passed: Boolean(res.passed),
-        correctCount,
-        totalQuestions,
-        ...(typeof res.attemptNumber === 'number' ? { attemptNumber: res.attemptNumber } : {}),
-        ...(cachedSummary
-          ? {
-              completedSubtopics: cachedSummary.completedSubtopics,
-              subtopicCount: cachedSummary.subtopicCount,
-              completionPercent: cachedSummary.completionPercent,
-              isPurchased: cachedSummary.isPurchased,
-            }
-          : {}),
-      });
-      await syncCurrentUserActivityToServer(uid, true);
-    };
-
-    if (verbatimMatch && (verbatimMatch.quizQuestions?.length ?? 0) > 0) {
-      const res = submitLocalModuleQuiz(verbatimMatch.id, answers, uid);
-      await recordModuleQuizTelemetry(res);
-      return res;
     }
 
-    const remoteRes = await callApi<{
-      score: number;
-      passed: boolean;
-      results: ModuleQuizResultItem[];
-      attemptNumber?: number;
-    }>('learning.moduleQuiz.submit', { moduleId, answers });
-    await recordModuleQuizTelemetry(remoteRes);
-    return remoteRes;
+    return res;
   },
 
-  // Practice Tests (synced with backend tests.* endpoints)
-  listTests: async (userId?: string | null): Promise<{ tests: PracticeTestSummary[] }> => {
-    if (initialPaperSyncPromise) {
-      await initialPaperSyncPromise.catch(() => undefined);
-    }
-    const uid = userId ?? cachedUserId;
-    await hydrateUserActivityFromServer(uid);
-    const localCompletions = listUserTestCompletions(uid);
-    const previousCacheSnapshot = new Map(remoteTestSummariesCache);
-
-    const [upstreamOutcome, serverSeededOutcome] = await Promise.allSettled([
-      callApi<unknown>('tests.list', {}, { dedupe: true }),
-      typeof fetch === 'function'
-        ? fetch('/api/tests/seeded', { cache: 'no-store' }).then((r) =>
-            r.ok ? parseLocalApiJson<{ tests?: unknown[] }>(r) : null,
-          )
-        : Promise.resolve(null),
-    ]);
-
-    const upstreamTests =
-      upstreamOutcome.status === 'fulfilled'
-        ? normalizePracticeTestsList(upstreamOutcome.value, localCompletions)
-        : [];
-
-    const rawServerSeeded =
-      serverSeededOutcome.status === 'fulfilled' && Array.isArray(serverSeededOutcome.value?.tests)
-        ? serverSeededOutcome.value.tests
-        : createAllGeneratedMediumUntimedTests().map((t) => ({
-            id: t.id,
-            title: t.title,
-            description: t.description,
-            is_timed: t.isTimed,
-            time_limit_minutes: t.isTimed ? t.timeLimitMinutes : null,
-            difficulty: t.difficulty,
-            isPaid: t.isPaid,
-            creditCost: t.creditCost,
-            isPurchased: !t.isPaid,
-            questionCount: t.questions.length,
-          }));
-
-    const seededSummaries = normalizePracticeTestsList(
-      { tests: rawServerSeeded },
-      localCompletions,
-    );
-
-    const seenIds = new Set(upstreamTests.map((t) => t.id));
-    const seenTitles = new Set(upstreamTests.map((t) => normalizeComparableTestTitleServer(t.title)));
-
-    const mergedRaw = [...upstreamTests];
-    for (const s of seededSummaries) {
-      const titleKey = normalizeComparableTestTitleServer(s.title);
-      if (!seenIds.has(s.id) && (!titleKey || !seenTitles.has(titleKey))) {
-        mergedRaw.push(s);
-        seenIds.add(s.id);
-        if (titleKey) seenTitles.add(titleKey);
-      }
-    }
-
-    if (upstreamOutcome.status === 'rejected' && mergedRaw.length === 0) {
-      const localFallback = listStoredPublishedTestSummaries(uid);
-      if (localFallback.length === 0) {
-        throw upstreamOutcome.reason;
-      }
-      mergedRaw.push(...localFallback);
-    }
-
-    // Never allow a stale upstream tests.list response to wipe completed attempts/scores back to 0
-    const serverTests = uid ? serverHydratedTestsCache.get(uid) : undefined;
-    const mergedTests: PracticeTestSummary[] = mergedRaw.map((item) => {
-      const prev = previousCacheSnapshot.get(item.id);
-      const srv = serverTests?.get(item.id);
-      const loc = localCompletions[item.id];
-      const bestAttempts = Math.max(
-        item.attempts ?? 0,
-        prev?.attempts ?? 0,
-        srv?.attempts ?? 0,
-        loc?.attempts ?? 0,
-      );
-      const bestCandidates = [
-        item.bestScore,
-        prev?.bestScore,
-        srv?.bestScore,
-        loc?.bestScore,
-      ].filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
-      const bestScore = bestCandidates.length > 0 ? Math.max(...bestCandidates) : null;
-      const isCompleted = Boolean(
-        item.isCompleted || prev?.isCompleted || srv || loc || bestAttempts > 0,
-      );
-      return {
-        ...item,
-        attempts: bestAttempts,
-        bestScore,
-        lastScore: item.lastScore ?? prev?.lastScore ?? srv?.lastScore ?? loc?.lastScore ?? null,
-        isCompleted,
-        completedAt:
-          item.completedAt ?? prev?.completedAt ?? srv?.completedAt ?? loc?.completedAt ?? null,
-        isPurchased: Boolean(item.isPurchased || prev?.isPurchased || srv?.isPurchased),
-      };
+  // Practice Tests (server-authoritative PostgreSQL endpoints with paywalls & grading)
+  listTests: async (_userId?: string | null): Promise<{ tests: PracticeTestSummary[] }> => {
+    const res = await callLocalApiJson<{ tests?: unknown[] }>('/api/tests/catalog', {
+      method: 'GET',
+      requireAuth: true,
     });
-
+    const tests = normalizePracticeTestsList(res);
     remoteTestSummariesCache.clear();
-    for (const item of mergedTests) {
+    for (const item of tests) {
       remoteTestSummariesCache.set(item.id, item);
     }
-    if (uid) {
-      void syncCurrentUserActivityToServer(uid);
-    }
-    return { tests: mergedTests };
+    return { tests };
   },
 
   getTestAccessSummary: (testId: string): PracticeTestSummary | null => {
@@ -3336,31 +2776,31 @@ export const medPilotApi = {
     userId?: string | null;
     availableCredits?: number;
   }) => {
-    const uid = input.userId ?? cachedUserId;
-    let raw: unknown;
+    const unlockPath = `/api/tests/${encodeURIComponent(input.testId)}/unlock`;
+    let raw: Record<string, unknown>;
     try {
-      raw = await callApi<unknown>(
-        'tests.purchase',
-        { testId: input.testId },
-        { idempotent: true },
-      );
+      raw = await callLocalApiJson<Record<string, unknown>>(unlockPath, {
+        method: 'POST',
+        body: {},
+        requireAuth: true,
+      });
     } catch (err) {
       const isCreditErr = err instanceof MedPilotApiError && err.status === 402;
       if (isCreditErr && typeof fetch === 'function') {
         const synced = await medPilotApi.syncSelarUpstream().catch(() => null);
         if (synced && synced.syncedCount > 0) {
-          raw = await callApi<unknown>(
-            'tests.purchase',
-            { testId: input.testId },
-            { idempotent: true },
-          );
+          raw = await callLocalApiJson<Record<string, unknown>>(unlockPath, {
+            method: 'POST',
+            body: {},
+            requireAuth: true,
+          });
         } else {
           invalidateProfileAndCreditsCache();
           if (synced && synced.unsyncedPurchasedCredits > 0) {
             throw new MedPilotApiError({
               status: 402,
               code: 'CREDIT_SYNC_PENDING',
-              message: `${err.message} (${synced.unsyncedPurchasedCredits} local Selar credits could not sync to the core database yet — please contact support or ensure the Lovable Selar sync endpoint is enabled.)`,
+              message: `${err.message} (${synced.unsyncedPurchasedCredits} local Selar credits pending sync.)`,
             });
           }
           throw err;
@@ -3369,10 +2809,12 @@ export const medPilotApi = {
         throw err;
       }
     }
+
     const normalized = normalizeTestPurchaseResponse(raw);
     if (normalized.remainingCredits !== undefined) {
       cachedEffectiveCredits = normalized.remainingCredits;
     }
+    invalidateProfileAndCreditsCache();
 
     const cached = remoteTestSummariesCache.get(input.testId);
     const updatedTest: PracticeTestSummary = {
@@ -3385,7 +2827,6 @@ export const medPilotApi = {
       isPurchased: true,
     };
     remoteTestSummariesCache.set(input.testId, updatedTest);
-    void syncCurrentUserActivityToServer(uid, true);
 
     return {
       test: updatedTest,
@@ -3397,135 +2838,76 @@ export const medPilotApi = {
 
   startTestAttempt: async (testId: string, userId?: string | null): Promise<PracticeTestAttemptStart> => {
     const uid = userId ?? cachedUserId;
-    const seededPapers = getInitialPracticePaperSeeds();
-    const cachedSummary = remoteTestSummariesCache.get(testId);
+    try {
+      const raw = await callLocalApiJson<{
+        attemptId: string;
+        testId: string;
+        title: string;
+        isTimed: boolean;
+        timeLimitMinutes: number | null;
+        difficulty: TestDifficulty;
+        isPaid: boolean;
+        questionCount: number;
+        startedAt: string;
+        expiresAt: string | null;
+        questions: Array<{ id: string; question: string; options: string[] }>;
+      }>(`/api/tests/${encodeURIComponent(testId)}/start`, {
+        method: 'POST',
+        body: {},
+        requireAuth: true,
+      });
 
-    const backfillUntimedAnswersFromSeeds = (
-      attempt: PracticeTestAttemptStart,
-      testSummary: PracticeTestSummary | undefined,
-    ): PracticeTestAttemptStart => {
-      const isUntimed = Boolean(testSummary && !testSummary.is_timed && !attempt.expiresAt);
-      if (!isUntimed) return attempt;
-
-      const normalizedSummaryTitle = normalizeComparableTestTitleServer(testSummary?.title);
-      const matchingSeed =
-        seededPapers.find(
-          (d) =>
-            d.seed.id === testId ||
-            d.seed.id === testSummary?.id ||
-            (normalizedSummaryTitle &&
-              normalizeComparableTestTitleServer(d.seed.title) === normalizedSummaryTitle),
-        )?.seed ?? getStoredAdminTestById(testId);
-
-      if (!matchingSeed || matchingSeed.questions.length === 0) {
-        return attempt;
-      }
-
-      const byId = new Map(matchingSeed.questions.map((q) => [q.id, q]));
-      const byStem = new Map(
-        matchingSeed.questions.map((q) => [normalizeComparableTestTitleServer(q.question), q]),
-      );
-
-      return {
-        ...attempt,
-        questions: attempt.questions.map((q) => {
-          if (typeof q.correctIndex === 'number' && q.correctIndex >= 0) {
-            return q;
-          }
-          const matchedQ =
-            byId.get(q.id) ?? byStem.get(normalizeComparableTestTitleServer(q.question));
-          if (!matchedQ || typeof matchedQ.correctIndex !== 'number' || matchedQ.correctIndex < 0) {
-            return q;
-          }
-          return {
-            ...q,
-            correctIndex: matchedQ.correctIndex,
-            ...(matchedQ.explanation && !q.explanation ? { explanation: matchedQ.explanation } : {}),
-          };
-        }),
+      const cachedSummary = remoteTestSummariesCache.get(testId);
+      const testSummary: PracticeTestSummary = {
+        ...(cachedSummary ?? {}),
+        id: raw.testId || testId,
+        title: raw.title || cachedSummary?.title || 'Practice Test',
+        is_timed: Boolean(raw.isTimed),
+        time_limit_minutes: raw.timeLimitMinutes ?? null,
+        difficulty: raw.difficulty ?? cachedSummary?.difficulty ?? 'medium',
+        isPaid: Boolean(raw.isPaid),
+        isPurchased: true,
+        questionCount: raw.questionCount ?? raw.questions?.length ?? 0,
       };
-    };
 
-    const emitStartedTelemetry = (attemptObj: PracticeTestAttemptStart, resolvedSummary?: PracticeTestSummary) => {
-      const resolvedId = resolvedSummary?.id || attemptObj.test?.id || testId;
-      const resolvedTitle = resolvedSummary?.title || attemptObj.test?.title || 'Practice Test';
-      const resolvedDiff = (resolvedSummary?.difficulty || attemptObj.test?.difficulty || 'medium') as TestDifficulty;
-      const resolvedPaid = Boolean(resolvedSummary?.isPaid ?? attemptObj.test?.isPaid);
-      persistAttemptMeta(attemptObj.attemptId, {
-        testId: resolvedId,
-        testTitle: resolvedTitle,
-        isPaid: resolvedPaid,
-        difficulty: resolvedDiff,
-        questionCount: attemptObj.questions.length || resolvedSummary?.questionCount || 0,
+      persistAttemptMeta(raw.attemptId, {
+        testId: testSummary.id,
+        testTitle: testSummary.title,
+        isPaid: Boolean(testSummary.isPaid),
+        difficulty: (testSummary.difficulty || 'medium') as TestDifficulty,
+        questionCount: testSummary.questionCount,
         userId: uid,
       });
-      void sendAnalyticsTrack('test_started', {
-        attemptId: attemptObj.attemptId,
-        testId: resolvedId,
-        testTitle: resolvedTitle,
-        difficulty: resolvedDiff,
-        isPaid: resolvedPaid,
-        questionCount: attemptObj.questions.length || resolvedSummary?.questionCount || 0,
-      });
-    };
-
-    try {
-      const raw = await callApi<unknown>('tests.get', { testId });
-      const normalized = normalizePracticeTestAttemptStart(raw);
-      const resolvedTest = normalized.test ?? cachedSummary;
-      const enriched = backfillUntimedAnswersFromSeeds(normalized, resolvedTest);
-
-      if (enriched.questions.length === 0) {
-        const localAttempt = startStoredTestAttempt(testId, uid);
-        if (localAttempt && localAttempt.questions.length > 0) {
-          emitStartedTelemetry(localAttempt, localAttempt.test ?? resolvedTest);
-          return localAttempt;
-        }
-        if (typeof fetch === 'function') {
-          const seededRes = await fetch(`/api/tests/seeded/${encodeURIComponent(testId)}`, {
-            cache: 'no-store',
-          }).catch(() => null);
-          if (seededRes && seededRes.ok) {
-            const rawSeeded = await parseLocalApiJson<unknown>(seededRes);
-            const parsedSeeded = rawSeeded ? normalizePracticeTestAttemptStart(rawSeeded) : null;
-            if (parsedSeeded && parsedSeeded.questions.length > 0) {
-              emitStartedTelemetry(parsedSeeded, parsedSeeded.test ?? resolvedTest);
-              return parsedSeeded;
-            }
-          }
-        }
-      }
-
-      emitStartedTelemetry(enriched, resolvedTest);
 
       return {
-        ...enriched,
-        ...(resolvedTest ? { test: resolvedTest } : {}),
+        attemptId: raw.attemptId,
+        test: testSummary,
+        startedAt: raw.startedAt,
+        expiresAt: raw.expiresAt ?? null,
+        questions: Array.isArray(raw.questions) ? raw.questions : [],
       };
     } catch (err) {
-      const paymentInfo = extractPaymentRequiredFromError(err);
-      if (paymentInfo.isPaymentRequired) {
-        let summary = paymentInfo.testSummary ?? remoteTestSummariesCache.get(testId);
+      if (err instanceof MedPilotApiError && err.status === 402) {
+        let summary = remoteTestSummariesCache.get(testId);
         if (!summary) {
-          try {
-            const listRes = await medPilotApi.listTests(uid);
-            summary = listRes.tests.find((t) => t.id === testId);
-          } catch {
-            // Ignore secondary list fetch error
-          }
+          const listRes = await medPilotApi.listTests(uid).catch(() => null);
+          summary = listRes?.tests.find((t) => t.id === testId);
         }
-
+        const detailsObj =
+          err.details && typeof err.details === 'object'
+            ? (err.details as Record<string, unknown>)
+            : null;
         const fallbackSummary: PracticeTestSummary = summary ?? {
           id: testId,
           title: 'Paid Practice Test',
           isPaid: true,
           isPurchased: false,
-          creditCost: paymentInfo.creditCost ?? 1,
+          creditCost: Number(detailsObj?.requiredCredits ?? 1) || 1,
           questionCount: 0,
         };
         const creditCost =
-          paymentInfo.creditCost ??
-          fallbackSummary.creditCost ??
+          Number(detailsObj?.requiredCredits ?? 0) ||
+          fallbackSummary.creditCost ||
           resolveEffectiveTestCreditCost({
             isPaid: true,
             questionCount: Math.max(1, fallbackSummary.questionCount),
@@ -3534,30 +2916,32 @@ export const medPilotApi = {
 
         throw new PracticeTestPaymentRequiredError(fallbackSummary, creditCost);
       }
-
-      // Fall back seamlessly to local/server-seeded test runner (e.g. newly added 5 medium untimed tests)
-      const localAttempt = startStoredTestAttempt(testId, uid);
-      if (localAttempt) {
-        emitStartedTelemetry(localAttempt, localAttempt.test ?? cachedSummary);
-        return localAttempt;
-      }
-
-      if (typeof fetch === 'function') {
-        const seededRes = await fetch(`/api/tests/seeded/${encodeURIComponent(testId)}`, {
-          cache: 'no-store',
-        }).catch(() => null);
-        if (seededRes && seededRes.ok) {
-          const rawSeeded = await parseLocalApiJson<unknown>(seededRes);
-          if (rawSeeded) {
-            const parsedSeeded = normalizePracticeTestAttemptStart(rawSeeded);
-            emitStartedTelemetry(parsedSeeded, parsedSeeded.test ?? cachedSummary);
-            return parsedSeeded;
-          }
-        }
-      }
-
       throw err;
     }
+  },
+
+  checkTestQuestion: async (
+    attemptId: string,
+    questionId: string,
+    selectedIndex: number,
+  ): Promise<{
+    questionId: string;
+    selectedIndex: number;
+    correctIndex: number;
+    isCorrect: boolean;
+    explanation?: string;
+  }> => {
+    return callLocalApiJson<{
+      questionId: string;
+      selectedIndex: number;
+      correctIndex: number;
+      isCorrect: boolean;
+      explanation?: string;
+    }>(`/api/tests/attempts/${encodeURIComponent(attemptId)}/check-question`, {
+      method: 'POST',
+      body: { questionId, selectedIndex },
+      requireAuth: true,
+    });
   },
 
   submitTestAttempt: async (
@@ -3568,128 +2952,97 @@ export const medPilotApi = {
     const timeTakenFallback =
       meta?.startedAtMs ? Math.max(0, Math.round((Date.now() - meta.startedAtMs) / 1000)) : undefined;
 
-    if (isLocalAttemptId(attemptId)) {
-      const localRes = submitStoredTestAttempt(attemptId, answers);
-      const effectiveUid = meta?.userId ?? cachedUserId;
-      if (meta?.testId) {
-        const prev = remoteTestSummariesCache.get(meta.testId);
-        remoteTestSummariesCache.set(meta.testId, {
-          ...(prev ?? {
-            id: meta.testId,
-            title: meta.testTitle,
-            questionCount: localRes.total,
-          }),
-          attempts: Math.max((prev?.attempts ?? 0) + 1, 1),
-          bestScore: Math.max(prev?.bestScore ?? 0, localRes.score),
-          lastScore: localRes.score,
-          isCompleted: true,
-          completedAt: new Date().toISOString(),
-        });
-      }
-      clearAttemptMeta(attemptId);
-      await Promise.all([
-        sendAnalyticsTrack(
-          'test_completed',
-          {
-            attemptId,
-            testId: meta?.testId || attemptId.split(':')[1] || 'local-test',
-            testTitle: meta?.testTitle || 'Practice Test',
-            difficulty: meta?.difficulty || 'medium',
-            score: localRes.score,
-            correct: localRes.correct,
-            total: localRes.total,
-            passed: localRes.score >= 70,
-            isPaid: Boolean(meta?.isPaid),
-            ...(localRes.timeTakenSeconds !== undefined
-              ? { timeTakenSeconds: localRes.timeTakenSeconds }
-              : {}),
-          },
-          `test-comp-${attemptId}`,
-        ),
-        syncCurrentUserActivityToServer(effectiveUid, true),
-      ]);
-      return localRes;
-    }
+    const raw = await callLocalApiJson<{
+      attempt: {
+        id: string;
+        testId: string;
+        testTitle: string;
+        score: number;
+        correctCount: number;
+        totalQuestions: number;
+        timeExpired: boolean;
+        submittedAt: string;
+      };
+      results: Array<{
+        questionId: string;
+        correctIndex: number;
+        isCorrect: boolean;
+        explanation?: string;
+      }>;
+      summary: {
+        percentage: number;
+        correctCount: number;
+        totalQuestions: number;
+        timeExpired: boolean;
+      };
+      rewardsEarned?: PracticeTestSubmitResponse['rewardsEarned'];
+    }>(`/api/tests/attempts/${encodeURIComponent(attemptId)}/submit`, {
+      method: 'POST',
+      body: {
+        answers,
+        ...(timeTakenFallback !== undefined ? { timeTakenSeconds: timeTakenFallback } : {}),
+      },
+      requireAuth: true,
+    });
 
-    const raw = await callApi<unknown>('tests.submit', { attemptId, answers });
-    const res = normalizePracticeTestSubmitResponse(raw);
     const effectiveUid = meta?.userId ?? cachedUserId;
-    const resolvedTestId = meta?.testId || '';
-    const resolvedTestTitle = meta?.testTitle || 'Practice Test';
+    const resolvedTestId = raw.attempt?.testId || meta?.testId || '';
+    const resolvedTestTitle = raw.attempt?.testTitle || meta?.testTitle || 'Practice Test';
+    const score = raw.summary?.percentage ?? raw.attempt?.score ?? 0;
+    const correct = raw.summary?.correctCount ?? raw.attempt?.correctCount ?? 0;
+    const total = raw.summary?.totalQuestions ?? raw.attempt?.totalQuestions ?? answers.length;
 
-    let rewardsEarned: PracticeTestSubmitResponse['rewardsEarned'];
-    if (meta && resolvedTestId) {
+    if (resolvedTestId) {
       markUserTestCompleted({
         userId: effectiveUid,
         testId: resolvedTestId,
-        score: res.score,
+        score,
       });
       const prev = remoteTestSummariesCache.get(resolvedTestId);
       remoteTestSummariesCache.set(resolvedTestId, {
         ...(prev ?? {
           id: resolvedTestId,
           title: resolvedTestTitle,
-          questionCount: res.total,
+          questionCount: total,
         }),
         attempts: Math.max((prev?.attempts ?? 0) + 1, 1),
-        bestScore: Math.max(prev?.bestScore ?? 0, res.score),
-        lastScore: res.score,
+        bestScore: Math.max(prev?.bestScore ?? 0, score),
+        lastScore: score,
         isCompleted: true,
-        completedAt: new Date().toISOString(),
-      });
-      rewardsEarned = awardPracticeTestCompletionRewards({
-        userId: effectiveUid,
-        testId: resolvedTestId,
-        testTitle: resolvedTestTitle,
-        isPaid: meta.isPaid,
-        difficulty: meta.difficulty,
-        questionCount: meta.questionCount || res.total,
-        score: res.score,
+        completedAt: raw.attempt?.submittedAt || new Date().toISOString(),
       });
     }
     clearAttemptMeta(attemptId);
 
-    await Promise.all([
-      sendAnalyticsTrack(
-        'test_completed',
-        {
-          attemptId,
-          testId: resolvedTestId || `remote-${attemptId}`,
-          testTitle: resolvedTestTitle,
-          difficulty: meta?.difficulty || 'medium',
-          score: res.score,
-          correct: res.correct,
-          total: res.total,
-          passed: res.score >= 70,
-          isPaid: Boolean(meta?.isPaid),
-          ...(res.timeTakenSeconds !== undefined
-            ? { timeTakenSeconds: res.timeTakenSeconds }
-            : timeTakenFallback !== undefined
-            ? { timeTakenSeconds: timeTakenFallback }
-            : {}),
-        },
-        `test-comp-${attemptId}`,
-      ),
-      syncCurrentUserActivityToServer(effectiveUid, true),
-    ]);
+    if (effectiveUid) {
+      void syncReputationFromServer({ userId: effectiveUid }).catch(() => undefined);
+    }
 
-    return rewardsEarned ? { ...res, rewardsEarned } : res;
+    return {
+      total,
+      correct,
+      score,
+      ...(timeTakenFallback !== undefined ? { timeTakenSeconds: timeTakenFallback } : {}),
+      timeExpired: Boolean(raw.summary?.timeExpired ?? raw.attempt?.timeExpired),
+      ...(raw.rewardsEarned ? { rewardsEarned: raw.rewardsEarned } : {}),
+      results: Array.isArray(raw.results) ? raw.results : [],
+    };
   },
 
   listTestHistory: async (testId?: string, limit = 20) => {
-    const res = await callApi<unknown>(
-      'tests.history',
-      { ...(testId ? { testId } : {}), limit },
-      { dedupe: true },
+    const qs = new URLSearchParams({ limit: String(limit) });
+    if (testId) qs.set('testId', testId);
+    const res = await callLocalApiJson<{ attempts?: unknown[] }>(
+      `/api/tests/history?${qs.toString()}`,
+      { method: 'GET', requireAuth: true },
     );
-    const history = normalizeTestHistoryList(res).slice(0, limit);
+    const history = normalizeTestHistoryList(res.attempts ?? res).slice(0, limit);
     const uid = cachedUserId;
     if (uid && history.length > 0) {
       hydrateUserTestCompletionsFromHistory(uid, history);
       if (!testId) {
         remoteTestHistoryCache.set(uid, history);
       }
-      void syncCurrentUserActivityToServer(uid);
     }
     return { history };
   },
@@ -4766,86 +4119,12 @@ export const medPilotApi = {
   },
 
   adminListModules: async (): Promise<{ modules: AdminLearningModule[] }> => {
-    const [, res] = await Promise.all([
-      syncModulePricingFromServer(),
-      callApi<{ modules?: unknown[] }>('admin.modules.list', {}, { dedupe: true }),
-    ]);
-    const remoteModules = normalizeAdminModulesList(res);
-
-    const enrichedRemote = remoteModules.map((mod) => {
-      const verbatim = findMatchingVerbatimModule({
-        id: mod.id,
-        title: mod.title,
-        sourceFileName: mod.sourceFileName,
-      });
-      const resolvedSourceFile = mod.sourceFileName ?? verbatim?.sourceFileName ?? null;
-      const override = getModulePricingOverride({
-        id: mod.id,
-        title: mod.title,
-        sourceFileName: resolvedSourceFile,
-      });
-      const difficulty = override?.difficulty ?? mod.difficulty ?? verbatim?.difficulty ?? 'medium';
-      const isPaid =
-        override !== null
-          ? override.isPaid
-          : Boolean(mod.isPaid || verbatim?.isPaid);
-      const topicCount = verbatim ? verbatim.topicCount : mod.topicCount;
-      const subtopicCount = verbatim ? verbatim.subtopicCount : mod.subtopicCount;
-      const quizQuestionCount = verbatim ? verbatim.quizQuestionCount : mod.quizQuestionCount;
-      const creditCost = isPaid
-        ? resolveEffectiveModuleCreditCost({
-            isPaid: true,
-            explicitCreditCost: override?.creditCost ?? (mod.creditCost || verbatim?.creditCost),
-            topicCount,
-            subtopicCount,
-            quizQuestionCount,
-            difficulty,
-          })
-        : 0;
-
-      return {
-        ...mod,
-        ...(resolvedSourceFile ? { sourceFileName: resolvedSourceFile } : {}),
-        ...(verbatim
-          ? {
-              description: verbatim.description || mod.description,
-              sourceFileName: verbatim.sourceFileName || mod.sourceFileName,
-              topicCount: verbatim.topicCount,
-              subtopicCount: verbatim.subtopicCount,
-              quizQuestionCount: verbatim.quizQuestionCount,
-              topics: verbatim.topics,
-              quizQuestions: verbatim.quizQuestions,
-              preserveVerbatim: true,
-            }
-          : {}),
-        difficulty,
-        isPaid,
-        creditCost,
-      };
+    const res = await callLocalApiJson<{ modules?: unknown[] }>('/api/admin/modules', {
+      method: 'GET',
+      requireAuth: true,
     });
-
-    const remoteKeys = new Set(
-      enrichedRemote
-        .flatMap((m) => [
-          m.id,
-          normalizeModuleSourceKey(m.sourceFileName),
-          normalizeModuleTitleKey(m.title),
-        ])
-        .filter(Boolean),
-    );
-
-    const localOnly = readAllLocalModules().filter((m) => {
-      const srcKey = normalizeModuleSourceKey(m.sourceFileName);
-      const titleKey = normalizeModuleTitleKey(m.title);
-      return (
-        !remoteKeys.has(m.id) &&
-        (!srcKey || !remoteKeys.has(srcKey)) &&
-        (!titleKey || !remoteKeys.has(titleKey))
-      );
-    });
-
     return {
-      modules: [...enrichedRemote, ...localOnly].sort(
+      modules: normalizeAdminModulesList(res).sort(
         (a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99),
       ),
     };
@@ -4866,13 +4145,11 @@ export const medPilotApi = {
     const preserveVerbatim = payload.preserveVerbatim !== false;
     const difficulty = payload.difficulty ?? 'medium';
     const isPaid = Boolean(payload.isPaid);
-    const parsed = preserveVerbatim
-      ? parseMarkdownCourse(payload.rawMarkdown, {
-          fileName: payload.fileName,
-          titleOverride: payload.titleOverride,
-          descriptionOverride: payload.descriptionOverride,
-        })
-      : null;
+    const parsed = parseMarkdownCourse(payload.rawMarkdown, {
+      fileName: payload.fileName,
+      titleOverride: payload.titleOverride,
+      descriptionOverride: payload.descriptionOverride,
+    });
 
     const topicCount = parsed?.topics.length ?? 1;
     const subtopicCount =
@@ -4889,108 +4166,35 @@ export const medPilotApi = {
         })
       : 0;
 
-    let remoteModule: AdminLearningModule | null = null;
-    try {
-      const res = await callApi<{ module?: unknown }>('admin.modules.upload', {
-        rawMarkdown: payload.rawMarkdown,
-        ...(payload.fileName ? { fileName: payload.fileName, source_file_name: payload.fileName } : {}),
-        ...(payload.titleOverride ? { titleOverride: payload.titleOverride } : {}),
+    const res = await callLocalApiJson<{ module?: unknown }>('/api/admin/modules', {
+      method: 'POST',
+      body: {
+        title: parsed.title || payload.titleOverride || 'Learning Module',
+        description: parsed.description || payload.descriptionOverride || '',
+        ...(payload.fileName ? { sourceFileName: payload.fileName } : {}),
         sortOrder: payload.sortOrder ?? 1,
-        sort_order: payload.sortOrder ?? 1,
         isPublished: payload.isPublished ?? true,
-        is_published: payload.isPublished ?? true,
         difficulty,
         isPaid,
-        is_paid: isPaid,
         creditCost,
-        credit_cost: creditCost,
         preserveVerbatim,
-        ...(parsed ? { topics: parsed.topics, quizQuestions: parsed.quizQuestions } : {}),
-      });
-      remoteModule = normalizeAdminModule(res.module ?? res);
-    } catch (err) {
-      if (!preserveVerbatim) {
-        throw err;
-      }
-    }
-
-    const finalId =
-      remoteModule?.id ||
-      `local-mod:${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-
-    if (preserveVerbatim && parsed) {
-      const resolvedSourceFile = payload.fileName ?? remoteModule?.sourceFileName ?? null;
-      const saved = saveLocalModuleRecord({
-        id: finalId,
-        title: parsed.title,
-        description: parsed.description,
-        sourceFileName: resolvedSourceFile,
-        sortOrder: payload.sortOrder ?? remoteModule?.sortOrder ?? 1,
-        isPublished: payload.isPublished ?? remoteModule?.isPublished ?? true,
-        difficulty,
-        isPaid,
-        creditCost,
-        preserveVerbatim: true,
-        topicCount: parsed.topics.length,
-        subtopicCount,
-        quizQuestionCount: parsed.quizQuestions.length,
-        createdAt: remoteModule?.createdAt ?? new Date().toISOString(),
         topics: parsed.topics,
         quizQuestions: parsed.quizQuestions,
-      });
-      await pushModulePricingToServer({
-        moduleId: saved.id,
-        title: saved.title,
-        sourceFileName: saved.sourceFileName,
-        isPaid,
-        creditCost,
-        difficulty,
-      });
-      invalidateModuleCaches(saved.id);
-      return { module: saved };
-    }
+      },
+      requireAuth: true,
+    });
 
-    if (remoteModule) {
-      const effectiveCost = isPaid
-        ? resolveEffectiveModuleCreditCost({
-            isPaid: true,
-            explicitCreditCost: payload.creditCost,
-            topicCount: remoteModule.topicCount,
-            subtopicCount: remoteModule.subtopicCount,
-            quizQuestionCount: remoteModule.quizQuestionCount,
-            difficulty,
-          })
-        : 0;
-      const resolvedSourceFile = payload.fileName ?? remoteModule.sourceFileName ?? null;
-      const override = setModulePricingOverride(remoteModule.id, {
-        isPaid,
-        creditCost: effectiveCost,
-        difficulty,
-        title: remoteModule.title,
-        sourceFileName: resolvedSourceFile,
-      });
-      await pushModulePricingToServer({
-        moduleId: remoteModule.id,
-        title: remoteModule.title,
-        sourceFileName: resolvedSourceFile,
-        isPaid: override.isPaid,
-        creditCost: override.creditCost,
-        difficulty: override.difficulty,
-        updatedAt: override.updatedAt,
-      });
-      invalidateModuleCaches(remoteModule.id);
-      return {
-        module: {
-          ...remoteModule,
-          ...(resolvedSourceFile ? { sourceFileName: resolvedSourceFile } : {}),
-          difficulty,
-          isPaid,
-          creditCost: effectiveCost,
-        },
-      };
-    }
-
-    throw new Error('Failed to upload module.');
+    const saved = normalizeAdminModule(res.module ?? res);
+    await pushModulePricingToServer({
+      moduleId: saved.id,
+      title: saved.title,
+      sourceFileName: saved.sourceFileName,
+      isPaid: Boolean(saved.isPaid),
+      creditCost: saved.creditCost ?? 0,
+      difficulty: saved.difficulty ?? difficulty,
+    });
+    invalidateModuleCaches(saved.id);
+    return { module: saved };
   },
 
   adminUpdateModule: async (payload: {
@@ -5049,128 +4253,41 @@ export const medPilotApi = {
       });
     }
 
-    invalidateModuleCaches(payload.moduleId);
-
-    const isLocalOnly =
-      payload.moduleId.startsWith('seed-') || payload.moduleId.startsWith('local-mod:');
-
-    if (isLocalOnly) {
-      const existing = readAllLocalModules().find((m) => m.id === payload.moduleId);
-      if (!existing) {
-        throw new Error('Module not found.');
-      }
-      const nextDifficulty = payload.difficulty ?? existing.difficulty ?? 'medium';
-      const nextIsPaid = payload.isPaid !== undefined ? Boolean(payload.isPaid) : Boolean(existing.isPaid);
-      const nextCreditCost = nextIsPaid
-        ? resolveEffectiveModuleCreditCost({
-            isPaid: true,
-            explicitCreditCost: payload.creditCost ?? existing.creditCost,
-            topicCount: existing.topicCount,
-            subtopicCount: existing.subtopicCount,
-            quizQuestionCount: existing.quizQuestionCount,
-            difficulty: nextDifficulty,
-          })
-        : 0;
-      const updated = saveLocalModuleRecord({
-        ...existing,
-        ...(payload.title !== undefined ? { title: payload.title } : {}),
-        ...(payload.description !== undefined ? { description: payload.description } : {}),
-        ...(payload.sort_order !== undefined ? { sortOrder: payload.sort_order } : {}),
-        ...(payload.is_published !== undefined ? { isPublished: payload.is_published } : {}),
-        difficulty: nextDifficulty,
-        isPaid: nextIsPaid,
-        creditCost: nextCreditCost,
-      });
-      return { module: updated };
-    }
-
-    const hasCoreFieldChange =
-      payload.title !== undefined ||
-      payload.description !== undefined ||
-      payload.sort_order !== undefined ||
-      payload.is_published !== undefined;
-
-    const coreRemotePayload: Record<string, unknown> = {
-      moduleId: payload.moduleId,
+    const patchBody: Record<string, unknown> = {
       ...(payload.title !== undefined ? { title: payload.title } : {}),
       ...(payload.description !== undefined ? { description: payload.description } : {}),
-      ...(payload.sort_order !== undefined ? { sort_order: payload.sort_order } : {}),
-      ...(payload.is_published !== undefined ? { is_published: payload.is_published } : {}),
-    };
-
-    const fullRemotePayload: Record<string, unknown> = {
-      ...coreRemotePayload,
+      ...(payload.sourceFileName !== undefined ? { sourceFileName: payload.sourceFileName } : {}),
+      ...(payload.sort_order !== undefined ? { sortOrder: payload.sort_order } : {}),
+      ...(payload.is_published !== undefined ? { isPublished: payload.is_published } : {}),
       ...(payload.difficulty !== undefined ? { difficulty: resolvedDifficulty } : {}),
-      ...(payload.isPaid !== undefined
-        ? { isPaid: resolvedIsPaid, is_paid: resolvedIsPaid }
-        : {}),
+      ...(payload.isPaid !== undefined ? { isPaid: resolvedIsPaid } : {}),
       ...(payload.creditCost !== undefined || payload.isPaid !== undefined
-        ? { creditCost: resolvedCost, credit_cost: resolvedCost }
+        ? { creditCost: resolvedCost }
         : {}),
     };
 
-    try {
-      const res = await callApi<{ module?: unknown }>('admin.modules.update', fullRemotePayload);
-      const normalized = normalizeAdminModule(res.module ?? res);
-      const override = getModulePricingOverride({
-        id: normalized.id || payload.moduleId,
-        title: normalized.title || resolvedMatchTitle,
-        sourceFileName: normalized.sourceFileName || resolvedMatchSourceFile,
-      });
+    const res = await callLocalApiJson<{ module?: unknown }>(
+      `/api/admin/modules/${encodeURIComponent(payload.moduleId)}`,
+      {
+        method: 'PATCH',
+        body: patchBody,
+        requireAuth: true,
+      },
+    );
 
-      return {
-        module: {
-          ...normalized,
-          ...(override
-            ? {
-                difficulty: override.difficulty,
-                isPaid: override.isPaid,
-                creditCost: override.creditCost,
-              }
-            : {}),
-        },
-      };
-    } catch (err) {
-      if (!hasCoreFieldChange) {
-        // Pricing/difficulty override is already persisted in modulesStore & /api/modules/pricing
-        const fallback = normalizeAdminModule({
-          id: payload.moduleId,
-          title: resolvedMatchTitle || 'Learning Module',
-          description: payload.description || '',
-          sourceFileName: resolvedMatchSourceFile,
-          difficulty: resolvedDifficulty,
-          isPaid: resolvedIsPaid,
-          creditCost: resolvedCost,
-        });
-        return { module: fallback };
-      }
-
-      if (hasPricingChange) {
-        // Retry updating core fields alone in case the remote Edge Function rejects pricing columns
-        const retryRes = await callApi<{ module?: unknown }>('admin.modules.update', coreRemotePayload);
-        const normalized = normalizeAdminModule(retryRes.module ?? retryRes);
-        return {
-          module: {
-            ...normalized,
-            difficulty: resolvedDifficulty,
-            isPaid: resolvedIsPaid,
-            creditCost: resolvedCost,
-          },
-        };
-      }
-
-      throw err;
-    }
+    invalidateModuleCaches(payload.moduleId);
+    const normalized = normalizeAdminModule(res.module ?? res);
+    return { module: normalized };
   },
 
   adminDeleteModule: async (moduleId: string) => {
-    deleteLocalModuleRecord(moduleId);
-    await deleteModulePricingFromServer(moduleId);
+    const res = await callLocalApiJson<{ deleted?: boolean }>(
+      `/api/admin/modules/${encodeURIComponent(moduleId)}`,
+      { method: 'DELETE', requireAuth: true },
+    );
+    await deleteModulePricingFromServer(moduleId).catch(() => undefined);
     invalidateModuleCaches(moduleId);
-    if (moduleId.startsWith('seed-') || moduleId.startsWith('local-mod:')) {
-      return { deleted: true, moduleId };
-    }
-    return callApi<{ deleted: boolean; moduleId: string }>('admin.modules.delete', { moduleId });
+    return { deleted: Boolean(res.deleted), moduleId };
   },
 
   syncInitialCurriculumModules: async (options?: {
@@ -5196,81 +4313,36 @@ export const medPilotApi = {
     }
 
     const runSync = async () => {
-      await syncModulePricingFromServer();
-      const existingRemote = normalizeAdminModulesList(
-        await callApi<{ modules?: unknown[] }>('admin.modules.list', {}, { dedupe: true }).catch(
-          () => ({ modules: [] }),
-        ),
-      );
+      await syncModulePricingFromServer().catch(() => undefined);
+      const existingRemote = (
+        await medPilotApi.adminListModules().catch(() => ({ modules: [] as AdminLearningModule[] }))
+      ).modules;
       const missing = findMissingInitialModules(existingRemote);
 
       const uploaded: AdminLearningModule[] = [];
       const errors: string[] = [];
 
-      const { DIFFERENTIAL_DIAGNOSIS_COURSE_MARKDOWN, DIFFERENTIAL_DIAGNOSIS_MODULE_ID } =
-        await import('../utils/differentialDiagnosisCourseSeed');
-      const { PRACTICAL_PHARMACY_COURSE_MARKDOWN, PRACTICAL_PHARMACY_MODULE_ID } =
-        await import('../utils/practicalPharmacyCourseSeed');
-      const { CLINICAL_COURSE_MARKDOWN_BY_ID } =
-        await import('../utils/clinicalSystemsCoursesSeed');
-      const { PHARMACOLOGY_COURSE_MARKDOWN_BY_ID } =
-        await import('../utils/pharmacologyCoursesSeed');
-      const seedMarkdownById: Record<string, string> = {
-        [DIFFERENTIAL_DIAGNOSIS_MODULE_ID]: DIFFERENTIAL_DIAGNOSIS_COURSE_MARKDOWN,
-        [PRACTICAL_PHARMACY_MODULE_ID]: PRACTICAL_PHARMACY_COURSE_MARKDOWN,
-        ...CLINICAL_COURSE_MARKDOWN_BY_ID,
-        ...PHARMACOLOGY_COURSE_MARKDOWN_BY_ID,
-      };
-
       for (const seed of missing) {
         try {
-          // Ensure full verbatim local record & pricing override exist immediately
-          saveLocalModuleRecord(seed);
-          await pushModulePricingToServer({
-            moduleId: seed.id,
-            title: seed.title,
-            sourceFileName: seed.sourceFileName,
-            isPaid: Boolean(seed.isPaid),
-            creditCost: seed.creditCost ?? 0,
-            difficulty: seed.difficulty ?? 'hard',
-          });
-          const res = await callApi<{ module?: unknown }>('admin.modules.upload', {
-            rawMarkdown: seedMarkdownById[seed.id] ?? DIFFERENTIAL_DIAGNOSIS_COURSE_MARKDOWN,
-            fileName: seed.sourceFileName,
-            source_file_name: seed.sourceFileName,
-            titleOverride: seed.title,
-            sortOrder: seed.sortOrder,
-            sort_order: seed.sortOrder,
-            isPublished: true,
-            is_published: true,
-            difficulty: seed.difficulty,
-            isPaid: seed.isPaid,
-            is_paid: seed.isPaid,
-            creditCost: seed.creditCost,
-            credit_cost: seed.creditCost,
-            preserveVerbatim: true,
-            topics: seed.topics,
-            quizQuestions: seed.quizQuestions,
+          const res = await callLocalApiJson<{ module?: unknown }>('/api/admin/modules', {
+            method: 'POST',
+            body: {
+              id: seed.id,
+              title: seed.title,
+              description: seed.description,
+              sourceFileName: seed.sourceFileName,
+              sortOrder: seed.sortOrder,
+              isPublished: true,
+              difficulty: seed.difficulty,
+              isPaid: seed.isPaid,
+              creditCost: seed.creditCost,
+              preserveVerbatim: true,
+              topics: seed.topics,
+              quizQuestions: seed.quizQuestions,
+            },
+            requireAuth: true,
           });
           const normalized = normalizeAdminModule(res.module ?? res);
-          if (normalized.id) {
-            const override = setModulePricingOverride(normalized.id, {
-              isPaid: Boolean(seed.isPaid),
-              creditCost: seed.creditCost,
-              difficulty: seed.difficulty,
-              title: seed.title,
-              sourceFileName: seed.sourceFileName,
-            });
-            await pushModulePricingToServer({
-              moduleId: normalized.id,
-              title: seed.title,
-              sourceFileName: seed.sourceFileName,
-              isPaid: override.isPaid,
-              creditCost: override.creditCost,
-              difficulty: override.difficulty,
-              updatedAt: override.updatedAt,
-            });
-          }
           uploaded.push({ ...seed, id: normalized.id || seed.id });
         } catch (err) {
           errors.push(
@@ -5282,7 +4354,7 @@ export const medPilotApi = {
       invalidateModuleCaches();
       markAutoSyncedInitialModules(uid);
       const latest = await medPilotApi.adminListModules().catch(() => ({
-        modules: options?.existingModules ?? readAllLocalModules(),
+        modules: options?.existingModules ?? existingRemote,
       }));
 
       return { uploaded, modules: latest.modules, errors };
@@ -5295,13 +4367,17 @@ export const medPilotApi = {
     return initialModuleSyncPromise;
   },
 
-  // Admin Practice Tests (synced with backend admin.tests.* endpoints)
+  // Admin Practice Tests (server-authoritative PostgreSQL endpoints)
   adminListTests: async (): Promise<{ tests: AdminPracticeTest[] }> => {
-    const res = await callApi<unknown>('admin.tests.list', {}, { dedupe: true });
+    const res = await callLocalApiJson<{ tests?: unknown[] }>('/api/admin/tests', {
+      method: 'GET',
+      requireAuth: true,
+    });
     return { tests: normalizeAdminPracticeTestsList(res) };
   },
 
   adminUploadTest: async (payload: {
+    id?: string;
     title: string;
     description?: string;
     sourceFileName?: string | null;
@@ -5326,6 +4402,7 @@ export const medPilotApi = {
 
     const isPublished = payload.isPublished ?? true;
     const body: Record<string, unknown> = {
+      ...(payload.id ? { id: payload.id } : {}),
       title: payload.title,
       description: payload.description ?? '',
       sourceFileName: payload.sourceFileName ?? null,
@@ -5338,64 +4415,16 @@ export const medPilotApi = {
       questions: payload.questions,
     };
 
-    let res: { test?: unknown };
-    try {
-      res = await callApi<{ test?: unknown }>('admin.tests.upload', body);
-    } catch (err) {
-      if (err instanceof MedPilotApiError && err.code === 'UNKNOWN_ACTION') {
-        res = await callApi<{ test?: unknown }>('admin.tests.create', body);
-      } else {
-        throw err;
-      }
-    }
-    const rawRecord = res.test ?? res;
-    let normalized = normalizeAdminPracticeTest(rawRecord);
+    const res = await callLocalApiJson<{ test?: unknown }>('/api/admin/tests', {
+      method: 'POST',
+      body,
+      requireAuth: true,
+    });
+    const normalized = normalizeAdminPracticeTest(res.test ?? res);
     if (!normalized.id) {
       throw new Error(
         `Backend did not return a valid test ID when saving "${payload.title}".`,
       );
-    }
-
-    const needsMetadataSync = inspectRawUploadedTestSyncNeed(rawRecord, {
-      difficulty,
-      isPaid,
-      creditCost,
-      isTimed,
-      isPublished,
-    });
-
-    if (needsMetadataSync) {
-      try {
-        const updated = await medPilotApi.adminUpdateTest({
-          testId: normalized.id,
-          difficulty,
-          isPaid,
-          creditCost,
-          isTimed,
-          timeLimitMinutes,
-          isPublished,
-        });
-        normalized = {
-          ...normalized,
-          ...updated.test,
-          ...(updated.test.questions.length === 0 && normalized.questions.length > 0
-            ? {
-                questions: normalized.questions,
-                questionCount: normalized.questionCount,
-              }
-            : {}),
-        };
-      } catch (updateErr) {
-        const rawRec =
-          rawRecord && typeof rawRecord === 'object'
-            ? (rawRecord as Record<string, unknown>)
-            : null;
-        const explicitDraftFlag = rawRec?.isPublished === false || rawRec?.is_published === false;
-        if (isPublished && explicitDraftFlag) {
-          throw updateErr;
-        }
-        // Keep uploaded record if optional follow-up metadata update is unsupported
-      }
     }
     return { test: normalized };
   },
@@ -5412,9 +4441,7 @@ export const medPilotApi = {
     isPublished?: boolean;
     questions?: AdminPracticeTestQuestion[];
   }): Promise<{ test: AdminPracticeTest }> => {
-    const body: Record<string, unknown> = {
-      testId: payload.testId,
-    };
+    const body: Record<string, unknown> = {};
     if (payload.title !== undefined) body.title = payload.title;
     if (payload.description !== undefined) body.description = payload.description;
     if (payload.difficulty !== undefined) body.difficulty = payload.difficulty;
@@ -5425,23 +4452,32 @@ export const medPilotApi = {
     if (payload.isPublished !== undefined) body.isPublished = payload.isPublished;
     if (payload.questions !== undefined) body.questions = payload.questions;
 
-    const res = await callApi<{ test?: unknown }>('admin.tests.update', body);
+    const res = await callLocalApiJson<{ test?: unknown }>(
+      `/api/admin/tests/${encodeURIComponent(payload.testId)}`,
+      {
+        method: 'PATCH',
+        body,
+        requireAuth: true,
+      },
+    );
     return { test: normalizeAdminPracticeTest(res.test ?? res) };
   },
 
   adminDeleteTest: async (testId: string): Promise<{ deleted: boolean; testId: string }> => {
-    const res = await callApi<{ deleted?: boolean; testId?: string }>('admin.tests.delete', {
-      testId,
-    });
+    const res = await callLocalApiJson<{ deleted?: boolean }>(
+      `/api/admin/tests/${encodeURIComponent(testId)}`,
+      { method: 'DELETE', requireAuth: true },
+    );
     return {
-      deleted: res.deleted !== false,
-      testId: String(res.testId ?? testId),
+      deleted: Boolean(res.deleted),
+      testId,
     };
   },
 
   adminRestoreA4Test: async (): Promise<{ test: AdminPracticeTest }> => {
     const a4 = createSeededA4PracticeTest();
     return medPilotApi.adminUploadTest({
+      id: a4.id,
       title: a4.title,
       description: a4.description,
       sourceFileName: a4.sourceFileName,

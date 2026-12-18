@@ -484,9 +484,7 @@ export function AdminPage({ initialTab = 'overview' }: { initialTab?: AdminTab }
     // Fetch topic/subtopic breakdown if admin.modules.list returned summary counts only
     setLoadingModuleDetailId(mod.id);
     try {
-      const detail = await medPilotApi.getModuleDetail(mod.id, profile?.id, {
-        bypassPaymentGate: true,
-      });
+      const detail = await medPilotApi.getModuleDetail(mod.id, profile?.id);
       setModulesList((prev) =>
         prev.map((item) =>
           item.id === mod.id

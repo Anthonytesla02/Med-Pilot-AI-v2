@@ -18,7 +18,7 @@ import {
   getDailyStreakRewardPreview,
   resolveUserTimezone,
 } from '../utils/reputationEngine';
-import { claimDailyStreakCheckIn } from '../utils/streakAndReputationStore';
+import { medPilotApi } from '../services/api';
 
 interface DailyStreakModalProps {
   userId: string;
@@ -60,6 +60,7 @@ export function DailyStreakModal({
   const [capturedLocation, setCapturedLocation] = useState<StreakCheckInLocation | null>(null);
   const [mascotFailed, setMascotFailed] = useState(false);
   const [claiming, setClaiming] = useState(false);
+  const [claimError, setClaimError] = useState<string | null>(null);
   const [claimResult, setClaimResult] = useState<{
     streakDay: number;
     meritsAwarded: number;
@@ -159,9 +160,10 @@ export function DailyStreakModal({
     onDismiss?.();
   };
 
-  const handleClaimStreak = () => {
+  const handleClaimStreak = async () => {
     if (claiming || claimResult || alreadyClaimedToday) return;
     setClaiming(true);
+    setClaimError(null);
 
     const checkInNow = new Date();
     const finalLocation =
@@ -177,22 +179,30 @@ export function DailyStreakModal({
             now: checkInNow,
           });
 
-    const result = claimDailyStreakCheckIn({
-      userId,
-      email: userEmail,
-      location: finalLocation,
-      now: checkInNow,
-    });
+    try {
+      const result = await medPilotApi.claimDailyStreak({
+        userId,
+        email: userEmail,
+        location: finalLocation,
+      });
 
-    setClaiming(false);
-    setClaimResult({
-      streakDay: result.summary.streak.currentStreak,
-      meritsAwarded: result.meritsAwarded,
-      milestoneBonus: result.milestoneBonus,
-      reputationDelta: result.reputationDelta,
-      alreadyClaimed: result.alreadyClaimed,
-      nextSummary: result.summary,
-    });
+      setClaimResult({
+        streakDay: result.streakDay || result.summary.streak.currentStreak,
+        meritsAwarded: result.meritsAwarded,
+        milestoneBonus: result.milestoneBonus,
+        reputationDelta: result.reputationDelta,
+        alreadyClaimed: result.alreadyClaimed,
+        nextSummary: result.summary,
+      });
+    } catch (err) {
+      setClaimError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to verify and claim daily streak right now. Please try again.',
+      );
+    } finally {
+      setClaiming(false);
+    }
   };
 
   const locationIssue = locationStatus === 'denied' || locationStatus === 'unavailable';
@@ -373,11 +383,20 @@ export function DailyStreakModal({
               </div>
             </div>
 
+            {claimError && (
+              <div
+                role="alert"
+                className="rounded-xl border border-red-200 dark:border-red-800/70 bg-red-50/90 dark:bg-red-950/40 px-3.5 py-2.5 text-xs text-red-800 dark:text-red-200 text-left"
+              >
+                {claimError}
+              </div>
+            )}
+
             {/* Primary Deep-Teal CTA */}
             <button
               type="button"
               disabled={claiming || alreadyClaimedToday}
-              onClick={handleClaimStreak}
+              onClick={() => void handleClaimStreak()}
               data-testid="claim-daily-streak-btn"
               className="app-press w-full min-h-[52px] px-5 py-3 rounded-2xl bg-teal-800 hover:bg-teal-900 dark:bg-teal-700 dark:hover:bg-teal-600 disabled:opacity-60 text-white text-base font-semibold inline-flex items-center justify-center gap-2.5 shadow-md transition-colors cursor-pointer"
             >

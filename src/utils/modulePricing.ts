@@ -1,5 +1,5 @@
 import type { TestDifficulty } from '../types/medpilot';
-import { normalizeTestDifficulty } from './testPricing';
+import { normalizeTestDifficulty } from './testPricing.ts';
 
 export const MODULE_DIFFICULTY_OPTIONS: ReadonlyArray<{
   value: TestDifficulty;

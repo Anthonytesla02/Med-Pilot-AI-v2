@@ -1,5 +1,5 @@
 import type { AdminPracticeTest, AdminPracticeTestQuestion } from '../types/medpilot';
-import { calculatePracticeTestCreditCost } from './testPricing';
+import { calculatePracticeTestCreditCost } from './testPricing.ts';
 
 export const INFECTIOUS_MOCK_TEST_ID = 'stg-infectious-antimicrobial-mock';
 export const INFECTIOUS_MOCK_SOURCE_FILE = 'stg-infectious-antimicrobial-mock.md';

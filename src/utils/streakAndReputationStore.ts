@@ -183,18 +183,67 @@ async function parseJsonIfPresent<T>(res: Response): Promise<T | null> {
   }
 }
 
+function getStoredAccessTokenFromSession(): string | null {
+  const raw = getStorageValue('medpilot-auth-session');
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as { accessToken?: unknown };
+    return typeof parsed?.accessToken === 'string' && parsed.accessToken.trim()
+      ? parsed.accessToken.trim()
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export function applyServerReputationBucket(
+  userId: string | null | undefined,
+  bucket: UserReputationBucket | null | undefined,
+  email?: string | null,
+  now: Date = new Date(),
+): ReputationSummary {
+  const key = resolveUserBucketKey(userId);
+  const normalized = normalizeReputationBucket(bucket ?? null);
+  const all = readAllBuckets();
+  all[key] = normalized;
+
+  const resolvedEmail = (
+    (typeof email === 'string' ? email.trim().toLowerCase() : '') ||
+    knownEmailByUserId.get(key) ||
+    ''
+  );
+  if (resolvedEmail && key !== 'anonymous') {
+    knownEmailByUserId.set(key, resolvedEmail);
+    all[`email:${resolvedEmail}`] = normalized;
+  }
+
+  setStorageValue(REPUTATION_STORAGE_KEY, JSON.stringify(all));
+  notifyReputationUpdated();
+  return toReputationSummary(normalized, now);
+}
+
 async function fetchReputationBucketFromServer(
   userId: string,
   email?: string | null,
+  accessToken?: string | null,
 ): Promise<UserReputationBucket | null> {
   if (typeof window === 'undefined' || typeof fetch !== 'function') return null;
   const key = resolveUserBucketKey(userId);
   if (!key || key === 'anonymous') return null;
+  const token = (accessToken && accessToken.trim()) || getStoredAccessTokenFromSession();
+  if (!token) return null;
   try {
-    const params = new URLSearchParams({ userId: key });
+    const params = new URLSearchParams();
     const resolvedEmail = (email || knownEmailByUserId.get(key) || '').trim().toLowerCase();
     if (resolvedEmail) params.set('email', resolvedEmail);
-    const res = await fetch(`/api/reputation-streak?${params.toString()}`);
+    const qs = params.toString();
+    const res = await fetch(`/api/reputation-streak${qs ? `?${qs}` : ''}`, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/json',
+      },
+      cache: 'no-store',
+    });
     if (!res.ok) return null;
     const data = await parseJsonIfPresent<{ bucket?: UserReputationBucket | null }>(res);
     if (!data?.bucket) return null;
@@ -206,13 +255,14 @@ async function fetchReputationBucketFromServer(
 
 async function pushReputationBucketToServer(
   userId: string | null | undefined,
-  bucket: UserReputationBucket,
   email?: string | null,
+  accessToken?: string | null,
 ): Promise<UserReputationBucket | null> {
   if (typeof window === 'undefined' || typeof fetch !== 'function') return null;
   const key = resolveUserBucketKey(userId);
   if (!key || key === 'anonymous') return null;
-  if (isReputationBucketEmpty(bucket)) return null;
+  const token = (accessToken && accessToken.trim()) || getStoredAccessTokenFromSession();
+  if (!token) return null;
 
   const resolvedEmail = (
     (typeof email === 'string' ? email.trim().toLowerCase() : '') ||
@@ -223,24 +273,28 @@ async function pushReputationBucketToServer(
   try {
     const res = await fetch('/api/reputation-streak/sync', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        userId: key,
-        ...(resolvedEmail ? { email: resolvedEmail } : {}),
-        bucket,
-      }),
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({}),
     });
     if (!res.ok) return null;
     const data = await parseJsonIfPresent<{ bucket?: UserReputationBucket | null }>(res);
     if (!data?.bucket) return null;
-    const serverMerged = normalizeReputationBucket(data.bucket);
+    const authoritative = normalizeReputationBucket(data.bucket);
     const currentLocal = readUserBucket(key, resolvedEmail);
-    const reconciled = mergeReputationBuckets(currentLocal, serverMerged);
-    if (JSON.stringify(reconciled) !== JSON.stringify(currentLocal)) {
-      writeUserBucket(key, reconciled, resolvedEmail);
+    if (JSON.stringify(authoritative) !== JSON.stringify(currentLocal)) {
+      const all = readAllBuckets();
+      all[key] = authoritative;
+      if (resolvedEmail && key !== 'anonymous') {
+        knownEmailByUserId.set(key, resolvedEmail);
+        all[`email:${resolvedEmail}`] = authoritative;
+      }
+      setStorageValue(REPUTATION_STORAGE_KEY, JSON.stringify(all));
       notifyReputationUpdated();
     }
-    return reconciled;
+    return authoritative;
   } catch {
     return null;
   }
@@ -295,6 +349,7 @@ export async function syncReputationFromServer(input: {
   profile?: UserProfile | null;
   leaderboard?: LeaderboardEntry[];
   testHistory?: TestHistoryRecord[];
+  accessToken?: string | null;
   now?: Date;
 }): Promise<ReputationSummary> {
   const key = resolveUserBucketKey(input.userId);
@@ -306,15 +361,16 @@ export async function syncReputationFromServer(input: {
   const runSync = async (): Promise<ReputationSummary> => {
     const now = input.now ?? new Date();
     const localBefore = readUserBucket(key, cleanEmail);
-    const serverBucket = await fetchReputationBucketFromServer(key, cleanEmail);
+    const serverBucket =
+      (await fetchReputationBucketFromServer(key, cleanEmail, input.accessToken)) ??
+      (await pushReputationBucketToServer(key, cleanEmail, input.accessToken));
 
-    let combined = serverBucket
-      ? mergeReputationBuckets(localBefore, serverBucket)
-      : localBefore;
+    let combined = serverBucket ?? localBefore;
 
     if (
-      (input.leaderboard && input.leaderboard.length > 0) ||
-      (input.testHistory && input.testHistory.length > 0)
+      isReputationBucketEmpty(combined) &&
+      ((input.leaderboard && input.leaderboard.length > 0) ||
+        (input.testHistory && input.testHistory.length > 0))
     ) {
       const recovery = recoverReputationFromRemote({
         bucket: combined,
@@ -326,19 +382,15 @@ export async function syncReputationFromServer(input: {
       combined = recovery.bucket;
     }
 
-    if (!isReputationBucketEmpty(combined)) {
-      writeUserBucket(key, combined, cleanEmail);
-    }
-
-    const needsServerPush =
-      !isReputationBucketEmpty(combined) &&
-      (!serverBucket || JSON.stringify(combined) !== JSON.stringify(serverBucket));
-
-    if (needsServerPush) {
-      const pushed = await pushReputationBucketToServer(key, combined, cleanEmail);
-      if (pushed) {
-        combined = pushed;
+    if (serverBucket) {
+      const all = readAllBuckets();
+      all[key] = combined;
+      if (cleanEmail && key !== 'anonymous') {
+        all[`email:${cleanEmail}`] = combined;
       }
+      setStorageValue(REPUTATION_STORAGE_KEY, JSON.stringify(all));
+    } else if (!isReputationBucketEmpty(combined)) {
+      writeUserBucket(key, combined, cleanEmail);
     }
 
     if (JSON.stringify(combined) !== JSON.stringify(localBefore)) {
@@ -459,7 +511,7 @@ export function claimDailyStreakCheckIn(input: {
 
   writeUserBucket(input.userId, nextBucket, input.email);
   notifyReputationUpdated();
-  void pushReputationBucketToServer(input.userId, nextBucket, input.email);
+  void pushReputationBucketToServer(input.userId, input.email);
 
   return {
     alreadyClaimed: false,
@@ -568,7 +620,7 @@ export function awardPracticeTestCompletionRewards(input: {
 
     writeUserBucket(input.userId, nextBucket, input.email);
     notifyReputationUpdated();
-    void pushReputationBucketToServer(input.userId, nextBucket, input.email);
+    void pushReputationBucketToServer(input.userId, input.email);
 
     const reasonParts: string[] = [];
     if (meritCalc.completionMerits > 0) {
@@ -644,7 +696,7 @@ export function awardPracticeTestCompletionRewards(input: {
 
   writeUserBucket(input.userId, nextBucket, input.email);
   notifyReputationUpdated();
-  void pushReputationBucketToServer(input.userId, nextBucket, input.email);
+  void pushReputationBucketToServer(input.userId, input.email);
 
   return {
     earnedCurrency: 'study_mark',

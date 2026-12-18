@@ -1,5 +1,5 @@
 import type { AdminPracticeTest, AdminPracticeTestQuestion } from '../types/medpilot';
-import { parsePracticeTestMarkdown } from './practiceTestParser';
+import { parsePracticeTestMarkdown } from './practiceTestParser.ts';
 
 export const A4_TEST_ID = 'a4-pharmacy-training-questions-1';
 export const A4_TEST_ASSET_PATH = '/assets/aistudio/a4-pharmacy-training-questions-1_dc79f1eb.md';
