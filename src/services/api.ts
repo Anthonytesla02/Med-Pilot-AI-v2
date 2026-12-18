@@ -58,6 +58,7 @@ import {
 import {
   applyServerReputationBucket,
   getUserReputationSummary,
+  registerReputationAccessTokenProvider,
   registerReputationUserEmail,
   syncReputationFromServer,
   type UserReputationBucket,
@@ -154,7 +155,16 @@ import type {
 
 export { MedPilotApiError };
 
-const SESSION_STORAGE_KEY = 'medpilot-auth-session';
+let inMemorySession: AuthSession | null = null;
+
+function purgeLegacyLocalSessionStorage(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage?.removeItem('medpilot-auth-session');
+  } catch {
+    // Ignore storage cleanup errors
+  }
+}
 
 export function getMedPilotApiUrl(): string {
   const envUrl = (import.meta.env?.VITE_MEDPILOT_API_URL as string | undefined)?.trim();
@@ -162,35 +172,69 @@ export function getMedPilotApiUrl(): string {
 }
 
 export function loadStoredSession(): AuthSession | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    const raw = localStorage.getItem(SESSION_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<AuthSession>;
-    if (parsed.accessToken && parsed.refreshToken) {
-      return {
-        accessToken: parsed.accessToken,
-        refreshToken: parsed.refreshToken,
-        expiresAt: parsed.expiresAt ?? 0,
-        expiresIn: parsed.expiresIn ?? 3600,
-      };
-    }
-  } catch {
-    // Ignore storage read errors
-  }
-  return null;
+  return inMemorySession ? { ...inMemorySession } : null;
 }
 
 export function saveStoredSession(session: AuthSession | null): void {
-  if (typeof window === 'undefined') return;
+  purgeLegacyLocalSessionStorage();
+  if (!session || !session.accessToken || !session.refreshToken) {
+    inMemorySession = null;
+    return;
+  }
+  inMemorySession = {
+    accessToken: session.accessToken,
+    refreshToken: session.refreshToken,
+    expiresAt: session.expiresAt ?? 0,
+    expiresIn: session.expiresIn ?? 3600,
+  };
+}
+
+registerReputationAccessTokenProvider(() => inMemorySession?.accessToken ?? null);
+
+export async function restoreSessionFromCookie(): Promise<AuthSession | null> {
+  purgeLegacyLocalSessionStorage();
+  if (inMemorySession?.accessToken) {
+    return loadStoredSession();
+  }
+  if (typeof fetch !== 'function') return null;
   try {
-    if (!session) {
-      localStorage.removeItem(SESSION_STORAGE_KEY);
-    } else {
-      localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
+    const res = await fetch('/api/auth/session', {
+      method: 'GET',
+      credentials: 'same-origin',
+      headers: { Accept: 'application/json' },
+      cache: 'no-store',
+    });
+    if (!res.ok) return null;
+    const json = (await parseLocalApiJson<{
+      success?: boolean;
+      data?: { session?: AuthSession | null };
+    }>(res)) ?? null;
+    const restored = json?.data?.session;
+    if (restored?.accessToken && restored?.refreshToken) {
+      saveStoredSession(restored);
+      return loadStoredSession();
     }
+    return null;
   } catch {
-    // Ignore storage write errors
+    return null;
+  }
+}
+
+export async function persistExternalSessionCookie(session: AuthSession | null): Promise<void> {
+  if (typeof fetch !== 'function') return;
+  try {
+    await fetch('/api/auth/session', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        'X-Requested-With': 'MedPilotAI',
+      },
+      body: JSON.stringify({ session }),
+    });
+  } catch {
+    // Non-fatal if cookie endpoint unavailable in unit-test environment
   }
 }
 
@@ -230,16 +274,17 @@ async function refreshCurrentSession(): Promise<AuthSession | null> {
 
   refreshPromise = (async () => {
     try {
-      const endpoint = getMedPilotApiUrl();
-      const res = await fetch(endpoint, {
+      const res = await fetch('/api/auth/refresh', {
         method: 'POST',
-        headers: buildApiHeaders({}),
-        body: JSON.stringify({
-          action: 'auth.refresh',
-          payload: { refreshToken: current.refreshToken },
-        }),
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'X-Requested-With': 'MedPilotAI',
+        },
+        body: JSON.stringify({ refreshToken: current.refreshToken }),
       });
-      const json = await res.json();
+      const json = await res.json().catch(() => null);
       const envelope = parseApiJsonEnvelope<{ session: AuthSession }>(res.status, json);
       const nextSession = envelope.data.session;
       if (nextSession?.accessToken) {
@@ -1576,32 +1621,9 @@ async function syncCurrentUserActivityToServer(
   force = false,
 ): Promise<void> {
   if (typeof fetch !== 'function') return;
-  let uid = userId ?? cachedUserId;
-  if (!uid) {
-    try {
-      const token = await resolveValidAccessToken(false);
-      if (token) {
-        const res = await fetch('/api/user-activity/me', {
-          method: 'GET',
-          headers: { Authorization: `Bearer ${token}` },
-        }).catch(() => null);
-        void res;
-      }
-    } catch {
-      // Ignore
-    }
-    uid = cachedUserId;
-    if (!uid) return;
-  }
-
-  const snapshot = collectUserActivitySnapshot(uid);
-  if (snapshot.modules.length === 0 && snapshot.testsCompleted.length === 0) {
-    return;
-  }
-
-  const signature = buildActivitySignature(snapshot);
-  const prevSignature = lastSyncedActivitySignature.get(uid);
-  if (!force && prevSignature === signature && Date.now() - lastActivitySyncAt < 30_000) {
+  const uid = userId ?? cachedUserId;
+  if (!uid) return;
+  if (!force && Date.now() - lastActivitySyncAt < 30_000) {
     return;
   }
 
@@ -1612,38 +1634,10 @@ async function syncCurrentUserActivityToServer(
 
   const run = (async () => {
     try {
-      let token = await resolveValidAccessToken(false);
-      if (!token) return;
-      let res = await fetch('/api/user-activity/sync', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify(snapshot),
-      }).catch(() => null);
-
-      if (res?.status === 401) {
-        const refreshed = await refreshCurrentSession();
-        if (refreshed?.accessToken) {
-          token = refreshed.accessToken;
-          res = await fetch('/api/user-activity/sync', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${token}`,
-            },
-            body: JSON.stringify(snapshot),
-          }).catch(() => null);
-        }
-      }
-
-      if (res?.ok) {
-        lastSyncedActivitySignature.set(uid, signature);
-        lastActivitySyncAt = Date.now();
-      }
+      await hydrateUserActivityFromServer(uid);
+      lastActivitySyncAt = Date.now();
     } catch {
-      // Best-effort background sync
+      // Best-effort server activity hydration
     } finally {
       activitySyncInFlight.delete(uid);
     }
@@ -1739,6 +1733,7 @@ export const medPilotApi = {
   }) => {
     const res = await fetch('/api/auth/signup', {
       method: 'POST',
+      credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify(payload),
     });
@@ -1754,6 +1749,7 @@ export const medPilotApi = {
   signIn: async (payload: { email: string; password: string }) => {
     const res = await fetch('/api/auth/signin', {
       method: 'POST',
+      credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify(payload),
     });
@@ -1777,7 +1773,8 @@ export const medPilotApi = {
       accessTokenOverride,
     }),
 
-  signOut: () => {
+  signOut: async (): Promise<{ signedOut: boolean }> => {
+    const token = inMemorySession?.accessToken || null;
     cachedUserId = null;
     cachedEffectiveCredits = null;
     initialPaperSyncPromise = null;
@@ -1789,7 +1786,24 @@ export const medPilotApi = {
     activitySyncInFlight.clear();
     workspaceSyncTriggeredForUser.clear();
     remoteAttemptMetaMap.clear();
-    return callApi<{ signedOut: boolean }>('auth.signOut', {});
+    saveStoredSession(null);
+
+    try {
+      if (typeof fetch === 'function') {
+        await fetch('/api/auth/signout', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: {
+            Accept: 'application/json',
+            'X-Requested-With': 'MedPilotAI',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+        });
+      }
+    } catch {
+      // Ignore network signOut errors after local cleanup
+    }
+    return { signedOut: true };
   },
 
   // Profile, Credits & Feedback
@@ -3074,23 +3088,31 @@ export const medPilotApi = {
     category: string,
     answers: Array<{ drugId: string; selected: string }>,
   ) => {
-    const res = await callApi<{ score: number; results: DrugQuizResultItem[] }>('drugs.quiz.submit', {
-      category,
-      answers,
+    const token = await resolveValidAccessToken(false);
+    if (!token) {
+      throw new MedPilotApiError({
+        message: 'Authentication required. Please sign in to continue.',
+        status: 401,
+        code: 'UNAUTHORIZED',
+        isSessionExpired: true,
+      });
+    }
+    const res = await fetch('/api/drugs/quiz/submit', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ category, answers }),
     });
-    const correctCount = Array.isArray(res.results)
-      ? res.results.filter((r) => r.isCorrect).length
-      : 0;
-    const totalCount = Math.max(answers.length, res.results?.length ?? 0);
-    await sendAnalyticsTrack('drug_quiz_completed', {
-      attemptId: `dq-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
-      category,
-      score: Math.max(0, Math.min(100, Math.round(Number(res.score) || 0))),
-      correct: correctCount,
-      total: totalCount,
-      passed: Number(res.score) >= 70,
-    });
-    return res;
+    const parsed = await parseLocalApiJson<unknown>(res);
+    const envelope = parseApiJsonEnvelope<{ score: number; results: DrugQuizResultItem[] }>(
+      res.status,
+      parsed,
+    );
+    return envelope.data;
   },
 
   // Payments (Selar.co Checkout + Test Mode Simulator)

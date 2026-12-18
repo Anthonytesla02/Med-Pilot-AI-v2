@@ -129,7 +129,7 @@ test('buildSelarCheckoutUrl canonicalizes selar.co -> selar.com and supports lit
   assert.equal(liteParsed.searchParams.get('email'), 'ama.mensah@pharmacy.edu.gh');
 });
 
-test('verifySelarWebhookAuth validates HMAC-SHA256 raw bodies and shared token fail-closed', () => {
+test('verifySelarWebhookAuth validates HMAC-SHA256 raw bodies and header secret fail-closed', () => {
   const secret = 'selar_super_secret_987';
   const payload = JSON.stringify({ event: 'new_sale', data: { id: 'ORD-1' } });
   const validHmac = crypto.createHmac('sha256', secret).update(payload).digest('hex');
@@ -148,7 +148,6 @@ test('verifySelarWebhookAuth validates HMAC-SHA256 raw bodies and shared token f
       webhookSecret: secret,
       rawBody: Buffer.from(payload, 'utf8'),
       headers: { 'x-selar-signature': 'tampered' },
-      queryToken: 'wrong',
     }).authorized,
     false,
   );
@@ -157,18 +156,34 @@ test('verifySelarWebhookAuth validates HMAC-SHA256 raw bodies and shared token f
     verifySelarWebhookAuth({
       webhookSecret: secret,
       rawBody: Buffer.from(payload, 'utf8'),
-      headers: {},
-      queryToken: secret,
+      headers: { 'x-selar-webhook-secret': secret },
     }).authorized,
     true,
   );
 
   assert.equal(
     verifySelarWebhookAuth({
-      webhookSecret: '',
+      webhookSecret: secret,
+      rawBody: Buffer.from(payload, 'utf8'),
+      headers: { authorization: `Bearer ${secret}` },
+    }).authorized,
+    true,
+  );
+
+  assert.equal(
+    verifySelarWebhookAuth({
+      webhookSecret: secret,
       rawBody: Buffer.from(payload, 'utf8'),
       headers: {},
-      queryToken: 'anything',
+    }).authorized,
+    false,
+  );
+
+  assert.equal(
+    verifySelarWebhookAuth({
+      webhookSecret: '',
+      rawBody: Buffer.from(payload, 'utf8'),
+      headers: { 'x-selar-webhook-secret': 'anything' },
     }).authorized,
     false,
   );

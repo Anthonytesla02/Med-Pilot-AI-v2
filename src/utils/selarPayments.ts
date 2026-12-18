@@ -276,13 +276,12 @@ export function timingSafeEqualStr(a: string, b: string): boolean {
 /**
  * Verifies inbound Selar webhook requests fail-closed using either:
  * 1) HMAC-SHA256 signature header (x-signature / x-selar-signature / x-hub-signature-256 / x-hub-signature) over raw body
- * 2) Shared secret token via query param (?token=) or header (x-selar-webhook-secret / Bearer)
+ * 2) Shared secret token via HTTP headers only (x-selar-webhook-secret / Authorization: Bearer)
  */
 export function verifySelarWebhookAuth(params: {
   webhookSecret: string;
   rawBody?: Buffer | string | null;
   headers: Record<string, string | string[] | undefined>;
-  queryToken?: string | null;
 }): { authorized: boolean; method: 'hmac' | 'token' | 'missing_secret' | 'rejected' } {
   const secret = (params.webhookSecret || '').trim();
   if (!secret) {
@@ -317,11 +316,10 @@ export function verifySelarWebhookAuth(params: {
     }
   }
 
-  // 2) Check explicit token header or webhook query ?token=...
+  // 2) Check explicit token header (never query string ?token= which leaks in logs/referrers)
   const authHeader = readHeader('authorization');
   const bearerMatch = /^Bearer\s+(.+)$/i.exec(authHeader);
   const candidateTokens = [
-    (params.queryToken || '').trim(),
     readHeader('x-selar-webhook-secret'),
     bearerMatch ? bearerMatch[1].trim() : '',
   ].filter(Boolean);

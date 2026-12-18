@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { sanitizeSafeHref } from '../../utils/securityMiddleware';
 
 interface MarkdownLessonContentProps {
   content: string;
@@ -19,11 +20,12 @@ function renderInlineMarkdown(text: string): ReactNode[] {
     const token = match[0];
     if (token.startsWith('[') && token.includes('](') && token.endsWith(')')) {
       const linkMatch = token.match(/^\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)$/);
-      if (linkMatch) {
+      const safeHref = linkMatch ? sanitizeSafeHref(linkMatch[2]) : null;
+      if (linkMatch && safeHref) {
         nodes.push(
           <a
             key={key++}
-            href={linkMatch[2]}
+            href={safeHref}
             target="_blank"
             rel="noopener noreferrer"
             className="text-teal-700 dark:text-teal-400 underline underline-offset-2 hover:text-teal-800 dark:hover:text-teal-300"

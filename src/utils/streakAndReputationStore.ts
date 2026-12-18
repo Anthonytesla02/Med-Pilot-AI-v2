@@ -183,14 +183,16 @@ async function parseJsonIfPresent<T>(res: Response): Promise<T | null> {
   }
 }
 
+let reputationAccessTokenProvider: (() => string | null) | null = null;
+
+export function registerReputationAccessTokenProvider(provider: () => string | null): void {
+  reputationAccessTokenProvider = provider;
+}
+
 function getStoredAccessTokenFromSession(): string | null {
-  const raw = getStorageValue('medpilot-auth-session');
-  if (!raw) return null;
   try {
-    const parsed = JSON.parse(raw) as { accessToken?: unknown };
-    return typeof parsed?.accessToken === 'string' && parsed.accessToken.trim()
-      ? parsed.accessToken.trim()
-      : null;
+    const token = reputationAccessTokenProvider?.();
+    return typeof token === 'string' && token.trim() ? token.trim() : null;
   } catch {
     return null;
   }

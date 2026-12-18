@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { medPilotApi, resetApiModuleCachesForTesting } from './api';
+import {
+  medPilotApi,
+  resetApiModuleCachesForTesting,
+  saveStoredSession,
+} from './api';
 import {
   ModulePaymentRequiredError,
   clearModulesStoreMemoryForTesting,
@@ -11,15 +15,12 @@ function setupMockBrowserEnvironment(
   options: { requireBearerAuth?: boolean; isAdmin?: boolean } = {},
 ) {
   const storageMap = new Map<string, string>();
-  storageMap.set(
-    'medpilot-auth-session',
-    JSON.stringify({
-      accessToken: 'test-access-token',
-      refreshToken: 'test-refresh-token',
-      expiresAt: Math.floor(Date.now() / 1000) + 3600,
-      expiresIn: 3600,
-    }),
-  );
+  saveStoredSession({
+    accessToken: 'test-access-token',
+    refreshToken: 'test-refresh-token',
+    expiresAt: Math.floor(Date.now() / 1000) + 3600,
+    expiresIn: 3600,
+  });
 
   const mockStorage = {
     getItem: (k: string) => storageMap.get(k) ?? null,
@@ -250,6 +251,7 @@ function setupMockBrowserEnvironment(
     storageMap,
     seenRequests,
     restore: () => {
+      saveStoredSession(null);
       globalThis.fetch = originalFetch;
       delete (globalThis as Record<string, unknown>).window;
       delete (globalThis as Record<string, unknown>).localStorage;

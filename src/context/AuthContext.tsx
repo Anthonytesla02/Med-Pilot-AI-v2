@@ -3,7 +3,9 @@ import {
   MedPilotApiError,
   loadStoredSession,
   medPilotApi,
+  persistExternalSessionCookie,
   registerSessionLifecycleHandlers,
+  restoreSessionFromCookie,
   saveStoredSession,
 } from '../services/api';
 import { markPendingSignupOnboarding } from './OnboardingContext';
@@ -38,7 +40,7 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<AuthSession | null>(() => loadStoredSession());
-  const [isLoading, setIsLoading] = useState<boolean>(() => Boolean(loadStoredSession()));
+  const [isLoading, setIsLoading] = useState<boolean>(true);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
 
@@ -85,13 +87,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    const stored = loadStoredSession();
-    if (!stored) {
-      setIsLoading(false);
-      return;
-    }
     let cancelled = false;
-    loadBackendProfile(stored).finally(() => {
+    (async () => {
+      const active = loadStoredSession() ?? (await restoreSessionFromCookie());
+      if (cancelled) return;
+      if (!active) {
+        setSession(null);
+        setIsLoading(false);
+        return;
+      }
+      setSession(active);
+      await loadBackendProfile(active);
+    })().finally(() => {
       if (!cancelled) setIsLoading(false);
     });
     return () => {
@@ -153,6 +160,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setAuthError(null);
       saveStoredSession(nextSession);
       setSession(nextSession);
+      void persistExternalSessionCookie(nextSession);
       if (options?.isSignupConfirmation) {
         markPendingSignupOnboarding({ confirmedViaHash: true });
       }
@@ -166,6 +174,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return loaded;
       } catch (err) {
         saveStoredSession(null);
+        void persistExternalSessionCookie(null);
         setSession(null);
         setProfile(null);
         throw err;

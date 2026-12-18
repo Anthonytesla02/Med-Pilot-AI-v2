@@ -1,11 +1,31 @@
 import 'dotenv/config';
 import crypto from 'crypto';
-import express, { type Request, type Response } from 'express';
+import cookieParser from 'cookie-parser';
+import express, { type NextFunction, type Request, type Response } from 'express';
+import rateLimit from 'express-rate-limit';
 import fs from 'fs';
+import helmet from 'helmet';
 import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import type { GoogleGenAI } from '@google/genai';
+import {
+  BoundedTtlCache,
+  CLIENT_ALLOWED_ANALYTICS_EVENTS,
+  DEFAULT_JSON_BODY_LIMIT,
+  LARGE_JSON_BODY_LIMIT,
+  SAFE_GENERIC_SERVER_ERROR,
+  SESSION_COOKIE_NAME,
+  buildSessionCookieOptions,
+  decryptSessionCookieValue,
+  deriveSessionCookieKey,
+  encryptSessionCookieValue,
+  extractTrustedClientIp,
+  isValidCookieMutationCsrf,
+  resolveJsonBodyLimitForPath,
+  sanitizeHttpErrorMessage,
+  type CookieStoredSessionPayload,
+} from './src/utils/securityMiddleware.ts';
 import {
   ensureUniqueTestTitle,
   parseJsonFromAiResponse,
@@ -315,18 +335,24 @@ function extractUpstreamErrorStatus(err: unknown): number {
 }
 
 function formatGeminiErrorMessage(err: unknown): string {
-  const raw = err instanceof Error ? err.message : String(err || 'AI generation failed.');
+  const status = extractUpstreamErrorStatus(err);
+  const raw = err instanceof Error ? err.message : String(err || '');
   if (/API_KEY_INVALID|PERMISSION_DENIED/i.test(raw)) {
     return 'Gemini API authentication failed. Please check GEMINI_API_KEY in Settings > Secrets.';
   }
   if (/RESOURCE_EXHAUSTED|429/i.test(raw)) {
     return 'Gemini API rate limit reached. Please wait a moment and try again.';
   }
-  return raw;
+  if (status >= 500) {
+    console.error('[server] Gemini internal error:', err);
+    return SAFE_GENERIC_SERVER_ERROR;
+  }
+  return sanitizeHttpErrorMessage(status, raw);
 }
 
 function formatLovableAiErrorMessage(err: unknown): string {
-  const raw = err instanceof Error ? err.message : String(err || 'Lovable AI generation failed.');
+  const status = extractUpstreamErrorStatus(err);
+  const raw = err instanceof Error ? err.message : String(err || '');
   if (/401|UNAUTHORIZED|Session expired/i.test(raw)) {
     return 'Your administrator session expired. Please sign in again to generate content with Lovable AI.';
   }
@@ -336,7 +362,11 @@ function formatLovableAiErrorMessage(err: unknown): string {
   if (/GEMINI_API_KEY/i.test(raw)) {
     return 'Unable to reach Lovable AI knowledge generator right now. Please try again.';
   }
-  return raw;
+  if (status >= 500) {
+    console.error('[server] Lovable AI internal error:', err);
+    return SAFE_GENERIC_SERVER_ERROR;
+  }
+  return sanitizeHttpErrorMessage(status, raw);
 }
 
 async function sleep(ms: number): Promise<void> {
@@ -446,55 +476,185 @@ async function generateBatchAnswers(
 
 async function startServer(): Promise<void> {
   const app = express();
+  app.set('trust proxy', 1);
+  app.disable('x-powered-by');
+
+  const sessionCookieSecret =
+    (process.env.SESSION_COOKIE_SECRET || '').trim() || crypto.randomBytes(32).toString('hex');
+  const sessionCookieKey = deriveSessionCookieKey(sessionCookieSecret);
+
   app.use(
-    express.json({
-      limit: '4mb',
-      verify: (req, _res, buf) => {
-        (req as Request & { rawBody?: Buffer }).rawBody = buf;
+    helmet({
+      frameguard: false, // Allow embedding inside preview iframe
+      crossOriginEmbedderPolicy: false,
+      crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
+      crossOriginResourcePolicy: { policy: 'cross-origin' },
+      referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
+      contentSecurityPolicy: {
+        directives: {
+          defaultSrc: ["'self'"],
+          scriptSrc: [
+            "'self'",
+            'https://apis.google.com',
+            'https://www.gstatic.com',
+            ...(!isProductionMode ? ["'unsafe-inline'", "'unsafe-eval'"] : []),
+          ],
+          styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+          fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
+          imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
+          frameSrc: [
+            "'self'",
+            'https://*.firebaseapp.com',
+            'https://*.google.com',
+            'https://accounts.google.com',
+            'https://selar.com',
+            'https://selar.co',
+          ],
+          frameAncestors: [
+            "'self'",
+            'https:',
+            ...(!isProductionMode ? ['http://localhost:*', 'http://127.0.0.1:*'] : []),
+          ],
+          connectSrc: [
+            "'self'",
+            'https://med-pilot-ai-v2.lovable.app',
+            'https://*.googleapis.com',
+            'https://*.firebaseio.com',
+            'https://*.cloudfunctions.net',
+            'https://*.firebaseapp.com',
+            'https://identitytoolkit.googleapis.com',
+            'https://securetoken.googleapis.com',
+            'https://firestore.googleapis.com',
+            'https://*.posthog.com',
+            'https://selar.com',
+            'https://selar.co',
+            ...(!isProductionMode ? ['ws://localhost:*', 'wss://localhost:*', 'wss://*.run.app'] : []),
+          ],
+          objectSrc: ["'none'"],
+          baseUri: ["'self'"],
+          formAction: ["'self'"],
+          upgradeInsecureRequests: isProductionMode ? [] : null,
+        },
       },
     }),
   );
 
-  app.get('/api/health', async (req: Request, res: Response) => {
-    const config = resolvePostHogConfig(process.env);
-    const shouldVerify =
-      req.query.verifyPosthog === '1' || req.query.verifyPosthog === 'true';
-    if (!shouldVerify) {
-      res.json({
-        ok: true,
-        status: 'healthy',
-        posthog: {
-          captureConfigured: config.captureConfigured,
-          queryConfigured: config.queryConfigured,
-          projectIdSet: Boolean(config.projectId),
-          captureHost: config.captureHost,
-          apiHost: config.apiHost,
-        },
-      });
-      return;
-    }
+  app.use(cookieParser());
 
-    const verification = await verifyPostHogConnection({
-      sendTestEvent: false,
-      config,
+  const captureRawBody = (req: Request, _res: Response, buf: Buffer) => {
+    (req as Request & { rawBody?: Buffer }).rawBody = buf;
+  };
+  const defaultJsonParser = express.json({
+    limit: DEFAULT_JSON_BODY_LIMIT,
+    verify: captureRawBody,
+  });
+  const largeJsonParser = express.json({
+    limit: LARGE_JSON_BODY_LIMIT,
+    verify: captureRawBody,
+  });
+
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const parser =
+      resolveJsonBodyLimitForPath(req.path) === LARGE_JSON_BODY_LIMIT
+        ? largeJsonParser
+        : defaultJsonParser;
+    parser(req, res, (err: unknown) => {
+      if (!err) {
+        next();
+        return;
+      }
+      const errObj = err as { type?: string; status?: number };
+      if (errObj?.type === 'entity.too.large' || errObj?.status === 413) {
+        res.status(413).json({ error: 'Request payload is too large.' });
+        return;
+      }
+      if (err instanceof SyntaxError || errObj?.status === 400) {
+        res.status(400).json({ error: 'Invalid JSON request body.' });
+        return;
+      }
+      console.error('[server] Request body parse error:', err);
+      res.status(500).json({ error: SAFE_GENERIC_SERVER_ERROR });
     });
+  });
+
+  const makeRateKeyByIp = (req: Request): string => extractTrustedClientIp(req);
+  const makeRateKeyByUserOrIp = (req: Request): string => {
+    const authHeader = String(req.headers.authorization || '').trim();
+    const bearer = /^Bearer\s+(.+)$/i.exec(authHeader)?.[1]?.trim();
+    if (bearer && bearer.length >= 12) {
+      return `tok:${crypto.createHash('sha256').update(bearer).digest('hex').slice(0, 24)}`;
+    }
+    return `ip:${extractTrustedClientIp(req)}`;
+  };
+
+  const authRateLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 25,
+    standardHeaders: true,
+    legacyHeaders: false,
+    keyGenerator: makeRateKeyByIp,
+    message: { error: 'Too many authentication attempts. Please wait a few minutes and try again.' },
+  });
+
+  const aiTutorRateLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    max: 30,
+    standardHeaders: true,
+    legacyHeaders: false,
+    keyGenerator: makeRateKeyByUserOrIp,
+    message: { error: 'AI tutor rate limit reached. Please wait a moment and try again.' },
+  });
+
+  const aiGenerationRateLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    max: 20,
+    standardHeaders: true,
+    legacyHeaders: false,
+    keyGenerator: makeRateKeyByUserOrIp,
+    message: { error: 'AI generation rate limit reached. Please wait a moment and try again.' },
+  });
+
+  const paymentActionRateLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 40,
+    standardHeaders: true,
+    legacyHeaders: false,
+    keyGenerator: makeRateKeyByIp,
+    message: { error: 'Too many payment requests. Please wait a few minutes and try again.' },
+  });
+
+  const webhookRateLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    max: 60,
+    standardHeaders: true,
+    legacyHeaders: false,
+    keyGenerator: makeRateKeyByIp,
+    message: { received: false, error: 'Too many webhook requests. Please slow down.' },
+  });
+
+  app.use('/api/auth/signin', authRateLimiter);
+  app.use('/api/auth/signup', authRateLimiter);
+  app.use('/api/auth/refresh', authRateLimiter);
+  app.use('/api/ai/chat', aiTutorRateLimiter);
+  app.use('/api/ai/chat-fallback', aiTutorRateLimiter);
+  app.use('/api/credits/chat-charge', aiTutorRateLimiter);
+  app.use('/api/ai/generate-practice-test', aiGenerationRateLimiter);
+  app.use('/api/ai/generate-test-answers', aiGenerationRateLimiter);
+  app.use('/api/admin/tests/generate-from-modules', aiGenerationRateLimiter);
+  app.use('/api/admin/cases/generate', aiGenerationRateLimiter);
+  app.use('/api/ai/generate-pharmacy-case', aiGenerationRateLimiter);
+  app.use('/api/ai/grade-pharmacy-case', aiGenerationRateLimiter);
+  app.use('/api/payments/selar/submit-receipt', paymentActionRateLimiter);
+  app.use('/api/payments/selar/initialize', paymentActionRateLimiter);
+  app.use('/api/payments/selar/verify', paymentActionRateLimiter);
+  app.use('/api/payments/selar/test-complete', paymentActionRateLimiter);
+  app.use('/api/payments/selar/webhook', webhookRateLimiter);
+  app.use('/api/payments/selar/gmail-sync', webhookRateLimiter);
+
+  app.get('/api/health', (_req: Request, res: Response) => {
     res.json({
       ok: true,
       status: 'healthy',
-      posthog: {
-        verifiedAt: verification.verifiedAt,
-        captureConfigured: verification.captureConfigured,
-        queryConfigured: verification.queryConfigured,
-        projectIdSet: verification.projectIdSet,
-        captureHost: verification.captureHost,
-        apiHost: verification.apiHost,
-        captureOk: verification.captureOk,
-        captureError: verification.captureError,
-        queryOk: verification.queryOk,
-        queryError: verification.queryError,
-        totalEvents30d: verification.totalEvents30d,
-        uniqueUsers30d: verification.uniqueUsers30d,
-      },
     });
   });
 
@@ -536,6 +696,11 @@ async function startServer(): Promise<void> {
 
   function sendPgOrServerError(res: Response, err: unknown, fallbackMessage: string): void {
     if (err instanceof PgHttpError) {
+      if (err.statusCode >= 500) {
+        console.error(`[server] ${fallbackMessage} (PgHttpError ${err.statusCode}):`, err);
+        res.status(err.statusCode).json({ error: SAFE_GENERIC_SERVER_ERROR });
+        return;
+      }
       res.status(err.statusCode).json({
         error: err.message,
         code: err.code,
@@ -543,9 +708,8 @@ async function startServer(): Promise<void> {
       });
       return;
     }
-    const msg = err instanceof Error ? err.message : String(err || fallbackMessage);
     console.error(`[server] ${fallbackMessage}:`, err);
-    res.status(500).json({ error: msg || fallbackMessage });
+    res.status(500).json({ error: SAFE_GENERIC_SERVER_ERROR });
   }
 
   async function computeServerBalanceFromPg(user: {
@@ -1503,16 +1667,7 @@ async function startServer(): Promise<void> {
     });
   }
 
-  const CLIENT_ALLOWED_ANALYTICS_EVENTS = new Set([
-    'test_started',
-    'test_completed',
-    'module_opened',
-    'module_subtopic_completed',
-    'module_quiz_submitted',
-    'drug_quiz_completed',
-    'case_started',
-    'page_viewed',
-  ]);
+  // Client analytics route only accepts non-score/non-completion telemetry (imported from securityMiddleware.ts)
 
   async function trackServerAnalyticsEvent(params: {
     id?: string;
@@ -1660,16 +1815,62 @@ async function startServer(): Promise<void> {
     }
   }
 
+  function readSessionCookieFromRequest(req: Request): CookieStoredSessionPayload | null {
+    const raw = (req.cookies as Record<string, string | undefined> | undefined)?.[
+      SESSION_COOKIE_NAME
+    ];
+    return decryptSessionCookieValue(raw, sessionCookieKey);
+  }
+
+  function setEncryptedSessionCookie(
+    req: Request,
+    res: Response,
+    session: {
+      accessToken?: unknown;
+      refreshToken?: unknown;
+      expiresAt?: unknown;
+      expiresIn?: unknown;
+    } | null | undefined,
+  ): void {
+    const accessToken = typeof session?.accessToken === 'string' ? session.accessToken.trim() : '';
+    const refreshToken = typeof session?.refreshToken === 'string' ? session.refreshToken.trim() : '';
+    if (!accessToken || !refreshToken) return;
+    const encrypted = encryptSessionCookieValue(
+      {
+        accessToken,
+        refreshToken,
+        expiresAt:
+          typeof session?.expiresAt === 'number' && Number.isFinite(session.expiresAt)
+            ? session.expiresAt
+            : 0,
+        expiresIn:
+          typeof session?.expiresIn === 'number' && Number.isFinite(session.expiresIn)
+            ? session.expiresIn
+            : 3600,
+      },
+      sessionCookieKey,
+    );
+    res.cookie(SESSION_COOKIE_NAME, encrypted, buildSessionCookieOptions(req));
+  }
+
+  function clearEncryptedSessionCookie(req: Request, res: Response): void {
+    res.clearCookie(SESSION_COOKIE_NAME, buildSessionCookieOptions(req, 0));
+  }
+
   function getBearerTokenFromRequest(req: Request): string {
     const authHeader = req.headers.authorization || '';
     const match = /^Bearer\s+(.+)$/i.exec(authHeader.trim());
-    return match ? match[1].trim() : '';
+    if (match?.[1]?.trim()) {
+      return match[1].trim();
+    }
+    const cookieSession = readSessionCookieFromRequest(req);
+    return cookieSession?.accessToken || '';
   }
 
   function evictCachedTokensForUser(userId: string, email?: string): void {
     const cleanEmail = email ? email.trim().toLowerCase() : '';
     for (const [tokenHash, cached] of verifiedTokenCache.entries()) {
-      if (cached.user.id === userId || (cleanEmail && cached.user.email === cleanEmail)) {
+      if (cached.id === userId || (cleanEmail && cached.email === cleanEmail)) {
         verifiedTokenCache.delete(tokenHash);
       }
     }
@@ -1695,7 +1896,11 @@ async function startServer(): Promise<void> {
     isDeleted?: boolean;
   }
 
-  const verifiedTokenCache = new Map<string, { user: VerifiedAuthUser; expiresAt: number }>();
+  const VERIFIED_TOKEN_CACHE_TTL_MS = 45_000;
+  const verifiedTokenCache = new BoundedTtlCache<VerifiedAuthUser>({ maxSize: 2000 });
+  setInterval(() => {
+    verifiedTokenCache.pruneExpired();
+  }, 60_000).unref();
 
   async function authenticateMedPilotRequest(
     req: Request,
@@ -1707,12 +1912,12 @@ async function startServer(): Promise<void> {
     const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
     if (!options?.fresh && !options?.allowDeletedFlag) {
       const cached = verifiedTokenCache.get(tokenHash);
-      if (cached && cached.expiresAt > Date.now()) {
-        if (isUserDeletedInAdminStore(adminUsersStoreCache, cached.user.id, cached.user.email)) {
+      if (cached) {
+        if (isUserDeletedInAdminStore(adminUsersStoreCache, cached.id, cached.email)) {
           verifiedTokenCache.delete(tokenHash);
           return null;
         }
-        return cached.user;
+        return cached;
       }
     }
 
@@ -1832,10 +2037,7 @@ async function startServer(): Promise<void> {
         });
       }
 
-      verifiedTokenCache.set(tokenHash, {
-        user: verified,
-        expiresAt: Date.now() + 45_000,
-      });
+      verifiedTokenCache.set(tokenHash, verified, VERIFIED_TOKEN_CACHE_TTL_MS);
       if (email) {
         selarStoreCache.emailAliases[email] = userId;
       }
@@ -2108,6 +2310,7 @@ async function startServer(): Promise<void> {
         return;
       }
 
+      setEncryptedSessionCookie(req, res, outcome.session);
       res.status(200).json({
         success: true,
         data: {
@@ -2217,6 +2420,9 @@ async function startServer(): Promise<void> {
         }
       }
 
+      if (json.data?.session) {
+        setEncryptedSessionCookie(req, res, json.data.session);
+      }
       res.status(upstreamRes.status).json(json);
     } catch {
       res.status(502).json({
@@ -2227,6 +2433,183 @@ async function startServer(): Promise<void> {
         },
       });
     }
+  });
+
+  app.get('/api/auth/session', async (req: Request, res: Response) => {
+    const cookieSession = readSessionCookieFromRequest(req);
+    if (!cookieSession) {
+      res.json({ success: true, data: { session: null } });
+      return;
+    }
+
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    const isNearExpiry =
+      cookieSession.expiresAt > 0 && cookieSession.expiresAt - nowSeconds < 60;
+
+    if (!isNearExpiry) {
+      res.json({ success: true, data: { session: cookieSession } });
+      return;
+    }
+
+    try {
+      const upstreamRes = await fetch(MEDPILOT_UPSTREAM_API_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({
+          action: 'auth.refresh',
+          payload: { refreshToken: cookieSession.refreshToken },
+        }),
+        signal: AbortSignal.timeout(12_000),
+      });
+      const json = (await upstreamRes.json().catch(() => null)) as {
+        success?: boolean;
+        data?: { session?: CookieStoredSessionPayload };
+      } | null;
+      if (upstreamRes.ok && json?.success && json.data?.session?.accessToken) {
+        setEncryptedSessionCookie(req, res, json.data.session);
+        res.json({ success: true, data: { session: json.data.session } });
+        return;
+      }
+    } catch {
+      // Fall through and clear stale cookie
+    }
+
+    clearEncryptedSessionCookie(req, res);
+    res.json({ success: true, data: { session: null } });
+  });
+
+  app.post('/api/auth/session', (req: Request, res: Response) => {
+    if (!isValidCookieMutationCsrf(req)) {
+      res.status(403).json({
+        success: false,
+        error: { code: 'CSRF_FORBIDDEN', message: 'Invalid request origin.' },
+      });
+      return;
+    }
+    const body = (req.body || {}) as { session?: CookieStoredSessionPayload | null };
+    if (!body.session) {
+      clearEncryptedSessionCookie(req, res);
+      res.json({ success: true, data: { session: null } });
+      return;
+    }
+    const accessToken =
+      typeof body.session.accessToken === 'string' ? body.session.accessToken.trim() : '';
+    const refreshToken =
+      typeof body.session.refreshToken === 'string' ? body.session.refreshToken.trim() : '';
+    if (!accessToken || !refreshToken) {
+      res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Valid session tokens are required.' },
+      });
+      return;
+    }
+    const nextSession: CookieStoredSessionPayload = {
+      accessToken,
+      refreshToken,
+      expiresAt:
+        typeof body.session.expiresAt === 'number' && Number.isFinite(body.session.expiresAt)
+          ? body.session.expiresAt
+          : 0,
+      expiresIn:
+        typeof body.session.expiresIn === 'number' && Number.isFinite(body.session.expiresIn)
+          ? body.session.expiresIn
+          : 3600,
+    };
+    setEncryptedSessionCookie(req, res, nextSession);
+    res.json({ success: true, data: { session: nextSession } });
+  });
+
+  app.post('/api/auth/refresh', async (req: Request, res: Response) => {
+    if (!isValidCookieMutationCsrf(req)) {
+      res.status(403).json({
+        success: false,
+        error: { code: 'CSRF_FORBIDDEN', message: 'Invalid request origin.' },
+      });
+      return;
+    }
+    const cookieSession = readSessionCookieFromRequest(req);
+    const body = (req.body || {}) as { refreshToken?: unknown };
+    const refreshToken =
+      (typeof body.refreshToken === 'string' && body.refreshToken.trim()) ||
+      cookieSession?.refreshToken ||
+      '';
+
+    if (!refreshToken) {
+      res.status(401).json({
+        success: false,
+        error: { code: 'UNAUTHORIZED', message: 'Session refresh token missing.' },
+      });
+      return;
+    }
+
+    try {
+      const upstreamRes = await fetch(MEDPILOT_UPSTREAM_API_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({
+          action: 'auth.refresh',
+          payload: { refreshToken },
+        }),
+        signal: AbortSignal.timeout(12_000),
+      });
+      const json = (await upstreamRes.json().catch(() => null)) as {
+        success?: boolean;
+        data?: { session?: CookieStoredSessionPayload };
+        error?: { code?: string; message?: string };
+      } | null;
+
+      if (!upstreamRes.ok || !json?.success || !json.data?.session?.accessToken) {
+        clearEncryptedSessionCookie(req, res);
+        res.status(upstreamRes.status >= 400 ? upstreamRes.status : 401).json(
+          json ?? {
+            success: false,
+            error: { code: 'UNAUTHORIZED', message: 'Unable to refresh session.' },
+          },
+        );
+        return;
+      }
+
+      setEncryptedSessionCookie(req, res, json.data.session);
+      res.json({
+        success: true,
+        data: { session: json.data.session },
+      });
+    } catch {
+      res.status(502).json({
+        success: false,
+        error: { code: 'NETWORK_ERROR', message: 'Unable to refresh session right now.' },
+      });
+    }
+  });
+
+  app.post('/api/auth/signout', async (req: Request, res: Response) => {
+    if (!isValidCookieMutationCsrf(req)) {
+      res.status(403).json({
+        success: false,
+        error: { code: 'CSRF_FORBIDDEN', message: 'Invalid request origin.' },
+      });
+      return;
+    }
+    const token = getBearerTokenFromRequest(req);
+    clearEncryptedSessionCookie(req, res);
+    if (token) {
+      verifiedTokenCache.delete(crypto.createHash('sha256').update(token).digest('hex'));
+      try {
+        await fetch(MEDPILOT_UPSTREAM_API_URL, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ action: 'auth.signOut', payload: {} }),
+          signal: AbortSignal.timeout(8_000),
+        });
+      } catch {
+        // Ignore upstream revocation failures on local signout
+      }
+    }
+    res.json({ success: true, data: { signedOut: true } });
   });
 
   function toPublicOrder(order: StoredSelarOrderRecord): SelarPaymentOrder {
@@ -3315,8 +3698,9 @@ async function startServer(): Promise<void> {
 
       res.status(responsePayload.statusCode).json(responsePayload.body);
     } catch (err) {
+      console.error('[server] Unable to resolve Selar payment order:', err);
       res.status(500).json({
-        error: err instanceof Error ? err.message : 'Unable to resolve Selar payment order.',
+        error: SAFE_GENERIC_SERVER_ERROR,
       });
     }
   });
@@ -3448,8 +3832,9 @@ async function startServer(): Promise<void> {
 
       res.status(responsePayload.statusCode).json(responsePayload.body);
     } catch (err) {
+      console.error('[server] Unable to credit Selar purchase:', err);
       res.status(500).json({
-        error: err instanceof Error ? err.message : 'Unable to credit Selar purchase.',
+        error: SAFE_GENERIC_SERVER_ERROR,
       });
     }
   });
@@ -3573,7 +3958,6 @@ async function startServer(): Promise<void> {
       webhookSecret: cfg.webhookSecret,
       rawBody: rawBody ?? JSON.stringify(req.body ?? {}),
       headers: req.headers,
-      queryToken: typeof req.query.token === 'string' ? req.query.token : null,
     });
 
     if (!authCheck.authorized) {
@@ -3713,9 +4097,10 @@ async function startServer(): Promise<void> {
 
       res.json(outcome);
     } catch (err) {
+      console.error('[server] Failed to process Selar webhook:', err);
       res.status(500).json({
         received: false,
-        error: err instanceof Error ? err.message : 'Failed to process Selar webhook.',
+        error: SAFE_GENERIC_SERVER_ERROR,
       });
     }
   });
@@ -3757,7 +4142,6 @@ async function startServer(): Promise<void> {
       webhookSecret: cfg.webhookSecret,
       rawBody: rawBody ?? JSON.stringify(req.body ?? {}),
       headers: req.headers,
-      queryToken: typeof req.query.token === 'string' ? req.query.token : null,
     });
 
     if (!authCheck.authorized) {
@@ -3948,9 +4332,10 @@ async function startServer(): Promise<void> {
 
       res.json(outcome);
     } catch (err) {
+      console.error('[server] Failed to sync Selar Gmail receipt:', err);
       res.status(500).json({
         received: false,
-        error: err instanceof Error ? err.message : 'Failed to sync Selar Gmail receipt.',
+        error: SAFE_GENERIC_SERVER_ERROR,
       });
     }
   });
@@ -5907,8 +6292,9 @@ async function startServer(): Promise<void> {
       if (!res.headersSent) {
         sendPgOrServerError(res, err, 'Unable to process AI chat message.');
       } else {
+        console.error('[server] Streaming chat error after headers sent:', err);
         writeSseEvent(res, 'error', {
-          message: err instanceof Error ? err.message : 'Streaming chat failed.',
+          message: SAFE_GENERIC_SERVER_ERROR,
         });
         res.end();
       }
@@ -5970,24 +6356,21 @@ async function startServer(): Promise<void> {
     }
 
     const body = (req.body || {}) as {
-      modules?: AdminUserModuleProgress[];
-      testsCompleted?: AdminUserTestProgress[];
+      modules?: unknown[];
+      testsCompleted?: unknown[];
     };
-    const modules = Array.isArray(body.modules) ? body.modules.slice(0, 120) : [];
-    const testsCompleted = Array.isArray(body.testsCompleted) ? body.testsCompleted.slice(0, 250) : [];
+    const modules = Array.isArray(body.modules) ? body.modules : [];
+    const testsCompleted = Array.isArray(body.testsCompleted) ? body.testsCompleted : [];
 
-    await runSerialized(adminUsersMutex, user.id, async () => {
-      userActivityStoreCache = mergeUserActivityBucket(userActivityStoreCache, {
-        userId: user.id,
-        email: user.email,
-        modules,
-        testsCompleted,
+    // Reject client-submitted test scores, module completions, or purchase flags.
+    // All completions and unlocks are computed exclusively by server-graded endpoints.
+    if (modules.length > 0 || testsCompleted.length > 0) {
+      res.status(403).json({
+        error:
+          'Direct score, completion, and purchase overrides are disabled. Submit assessments through graded endpoints.',
       });
-      hydratableCaches.userActivityCache = userActivityStoreCache;
-      if (userActivityStoreCache.users[user.id]) {
-        await persistUserActivityBucketPg(db, userActivityStoreCache.users[user.id]);
-      }
-    });
+      return;
+    }
 
     const syncedBucket = userActivityStoreCache.users[user.id];
     res.json({
@@ -5995,6 +6378,72 @@ async function startServer(): Promise<void> {
       modules: syncedBucket ? Object.values(syncedBucket.modules) : [],
       testsCompleted: syncedBucket ? Object.values(syncedBucket.testsCompleted) : [],
     });
+  });
+
+  app.post('/api/drugs/quiz/submit', async (req: Request, res: Response) => {
+    const user = await authenticateMedPilotRequest(req);
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const token = getBearerTokenFromRequest(req);
+    const body = (req.body || {}) as { category?: unknown; answers?: unknown };
+    const category = typeof body.category === 'string' && body.category.trim() ? body.category.trim().slice(0, 120) : 'All';
+    const answers = Array.isArray(body.answers) ? body.answers.slice(0, 100) : [];
+
+    try {
+      const upstreamRes = await fetch(MEDPILOT_UPSTREAM_API_URL, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          action: 'drugs.quiz.submit',
+          payload: { category, answers },
+        }),
+        signal: AbortSignal.timeout(15_000),
+      });
+      const json = (await upstreamRes.json().catch(() => null)) as {
+        success?: boolean;
+        data?: { score?: unknown; results?: Array<{ isCorrect?: boolean }> };
+        error?: { message?: string };
+      } | null;
+
+      if (!upstreamRes.ok || !json?.success || !json.data) {
+        res.status(upstreamRes.status >= 400 && upstreamRes.status < 500 ? upstreamRes.status : 502).json(
+          json ?? { success: false, error: { message: 'Unable to submit drug quiz right now.' } },
+        );
+        return;
+      }
+
+      const rawResults = Array.isArray(json.data.results) ? json.data.results : [];
+      const correctCount = rawResults.filter((r) => Boolean(r?.isCorrect)).length;
+      const totalCount = Math.max(answers.length, rawResults.length);
+      const authoritativeScore = Math.max(0, Math.min(100, Math.round(Number(json.data.score) || 0)));
+
+      await trackServerAnalyticsEvent({
+        id: `dq-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`,
+        event: 'drug_quiz_completed',
+        user,
+        properties: {
+          category,
+          score: authoritativeScore,
+          correct: correctCount,
+          total: totalCount,
+          passed: authoritativeScore >= 70,
+        },
+      });
+
+      res.json(json);
+    } catch (err) {
+      console.error('[server] Drug quiz submit error:', err);
+      res.status(502).json({
+        success: false,
+        error: { code: 'NETWORK_ERROR', message: 'Unable to submit drug quiz right now.' },
+      });
+    }
   });
 
   app.post('/api/analytics/track', async (req: Request, res: Response) => {
@@ -7699,7 +8148,6 @@ async function startServer(): Promise<void> {
 
     const body = (req.body || {}) as {
       activityType?: unknown;
-      score?: unknown;
       itemId?: unknown;
       schoolName?: unknown;
     };
@@ -7707,10 +8155,55 @@ async function startServer(): Promise<void> {
     const rawType = String(body.activityType ?? 'test').trim().toLowerCase();
     const activityType: CompletionActivityType =
       rawType === 'case' || rawType === 'course' ? rawType : 'test';
-    const rawScore = Number(body.score ?? 0);
-    const score = Number.isFinite(rawScore) ? Math.max(0, Math.min(100, Math.round(rawScore))) : 0;
     const itemId = typeof body.itemId === 'string' ? body.itemId.trim().slice(0, 128) : undefined;
 
+    // Resolve score strictly from server-recorded attempts (never trust client-supplied body.score)
+    let authoritativeScore: number | null = null;
+    if (activityType === 'test') {
+      const userTests = userActivityStoreCache.users[user.id]?.testsCompleted ?? {};
+      if (itemId && userTests[itemId]) {
+        authoritativeScore = userTests[itemId].lastScore ?? userTests[itemId].bestScore;
+      } else if (itemId) {
+        const ledgerMatch = (analyticsLedgerCache.userBuckets[user.id]?.testAttempts ?? []).find(
+          (a) => a.testId === itemId,
+        );
+        if (ledgerMatch) authoritativeScore = ledgerMatch.score;
+      } else {
+        const latestTest = Object.values(userTests).sort(
+          (a, b) => (Date.parse(b.completedAt) || 0) - (Date.parse(a.completedAt) || 0),
+        )[0];
+        if (latestTest) authoritativeScore = latestTest.lastScore ?? latestTest.bestScore;
+      }
+    } else if (activityType === 'case') {
+      const userCaseMap = casePoolStoreCache.userStates[user.id] ?? {};
+      if (itemId && userCaseMap[itemId]?.solved && userCaseMap[itemId].attempts.length > 0) {
+        authoritativeScore = userCaseMap[itemId].attempts[0]?.score ?? null;
+      } else if (!itemId) {
+        const solvedEntry = Object.values(userCaseMap).find(
+          (st) => st.solved && Array.isArray(st.attempts) && st.attempts.length > 0,
+        );
+        if (solvedEntry) authoritativeScore = solvedEntry.attempts[0]?.score ?? null;
+      }
+    } else {
+      const userMods = userActivityStoreCache.users[user.id]?.modules ?? {};
+      if (itemId && userMods[itemId]?.bestQuizScore != null) {
+        authoritativeScore = userMods[itemId].bestQuizScore;
+      } else if (!itemId) {
+        const latestMod = Object.values(userMods)
+          .filter((m) => m.bestQuizScore != null)
+          .sort((a, b) => (Date.parse(b.updatedAt || '') || 0) - (Date.parse(a.updatedAt || '') || 0))[0];
+        if (latestMod?.bestQuizScore != null) authoritativeScore = latestMod.bestQuizScore;
+      }
+    }
+
+    if (authoritativeScore === null || !Number.isFinite(authoritativeScore)) {
+      res.status(404).json({
+        error: 'No server-recorded completion found for this activity.',
+      });
+      return;
+    }
+
+    const score = Math.max(0, Math.min(100, Math.round(authoritativeScore)));
     const override = getUserProfileOverride(adminUsersStoreCache, user.id, user.email);
     const knownSchool = adminUsersStoreCache.knownUsers[user.id]?.school_name;
     const fallbackBodySchool =
@@ -8165,6 +8658,13 @@ async function startServer(): Promise<void> {
       notice: outcome.notice,
       activeSubscribers: releaseNoticeSubscribers.size,
     });
+  });
+
+  app.use('/api', (err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    console.error('[server] Unhandled API route error:', err);
+    if (!res.headersSent) {
+      res.status(500).json({ error: SAFE_GENERIC_SERVER_ERROR });
+    }
   });
 
   const httpServer = http.createServer(app);
