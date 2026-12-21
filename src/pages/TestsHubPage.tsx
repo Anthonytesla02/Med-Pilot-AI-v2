@@ -39,8 +39,8 @@ const TABS: ReadonlyArray<{
   label: string;
   icon: typeof ClipboardList;
 }> = [
-  { key: 'mcq', label: 'MCQ Practice', icon: ClipboardList },
-  { key: 'drugs', label: 'Drug Practice', icon: Pill },
+  { key: 'mcq', label: 'Multiple Choice', icon: ClipboardList },
+  { key: 'drugs', label: 'Drug Drills', icon: Pill },
 ];
 
 function parseTabParam(raw: string | null): TestsTabKey {
@@ -187,10 +187,10 @@ export function TestsHubPage() {
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div>
                 <h2 className="font-display font-bold text-lg sm:text-xl text-slate-900 dark:text-white">
-                  MCQ Practice Tests
+                  Multiple-Choice Practice Tests
                 </h2>
                 <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-                  Timed and untimed multiple-choice assessments with Ghana STG rationales.
+                  1. Pick any test below · 2. Answer at your own pace · 3. See your score and answers right away.
                 </p>
               </div>
               <Link
@@ -198,7 +198,7 @@ export function TestsHubPage() {
                 className="app-press min-h-[44px] px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold inline-flex items-center gap-2 whitespace-nowrap transition-colors"
               >
                 <Play className="w-4 h-4" aria-hidden="true" />
-                <span>Open MCQ Runner</span>
+                <span>Start Quick Test</span>
               </Link>
             </div>
 

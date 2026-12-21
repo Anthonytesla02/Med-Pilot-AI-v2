@@ -4,6 +4,7 @@ import {
   BriefcaseMedical,
   ClipboardCheck,
   Coins,
+  HelpCircle,
   Layers,
   MessageSquareText,
   UserCircle2,
@@ -13,6 +14,7 @@ import { AppRefreshButton } from './AppRefreshButton';
 import { BrandMark } from './BrandMark';
 import { DailyStreakModal } from './DailyStreakModal';
 import { InteractiveWalkthrough } from './InteractiveWalkthrough';
+import { QuickHelpModal } from './QuickHelpModal';
 import { useAuth } from '../context/AuthContext';
 import { useOnboardingOptional } from '../context/OnboardingContext';
 import { useReleaseNoticesOptional } from '../context/ReleaseNoticeContext';
@@ -39,7 +41,7 @@ const NAV_ITEMS: ReadonlyArray<{
   icon: typeof MessageSquareText;
 }> = [
   { key: 'chat', to: '/chat', label: 'Chat', icon: MessageSquareText },
-  { key: 'modules', to: '/modules', label: 'Modules', icon: Layers },
+  { key: 'modules', to: '/modules', label: 'Courses', icon: Layers },
   { key: 'cases', to: '/cases', label: 'Cases', icon: BriefcaseMedical },
   { key: 'tests', to: '/tests', label: 'Tests', icon: ClipboardCheck },
   { key: 'profile', to: '/profile', label: 'Profile', icon: UserCircle2 },
@@ -51,6 +53,7 @@ export function AuthenticatedShell({ children, pageTitle }: AuthenticatedShellPr
   const releaseNotices = useReleaseNoticesOptional();
   const location = useLocation();
   const [isAccountOpen, setIsAccountOpen] = useState(false);
+  const [isQuickHelpOpen, setIsQuickHelpOpen] = useState(false);
   const [reputation, setReputation] = useState<ReputationSummary | null>(() =>
     profile?.id ? getUserReputationSummary(profile.id, new Date(), profile.email) : null,
   );
@@ -183,15 +186,28 @@ export function AuthenticatedShell({ children, pageTitle }: AuthenticatedShellPr
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <Link
               to="/pricing"
-              className="inline-flex items-center gap-1.5 min-h-[40px] px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-teal-600 dark:hover:border-teal-500 transition-colors whitespace-nowrap"
-              title="Credit Balance"
+              className="inline-flex items-center gap-1.5 min-h-[40px] px-2.5 sm:px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-teal-600 dark:hover:border-teal-500 transition-colors whitespace-nowrap"
+              title="Check balance or buy more credits"
+              aria-label={`Credits balance ${profile ? profile.credits : 'loading'}. Tap to buy more credits.`}
             >
               <Coins className="w-3.5 h-3.5 text-teal-700 dark:text-teal-400" aria-hidden="true" />
               <span className="font-mono tabular-nums font-semibold">
                 {profile ? profile.credits : '—'}
               </span>
               <span className="hidden sm:inline text-slate-500 dark:text-slate-400">Credits</span>
+              <span className="text-teal-700 dark:text-teal-400 font-semibold">· Buy</span>
             </Link>
+
+            <button
+              type="button"
+              onClick={() => setIsQuickHelpOpen(true)}
+              aria-label="Open quick help guide"
+              title="Need help? Open Quick Guide"
+              className="app-press inline-flex items-center justify-center gap-1 min-w-[40px] min-h-[40px] px-2 sm:px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-teal-600 dark:hover:border-teal-500 text-xs font-medium text-slate-700 dark:text-slate-200 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <HelpCircle className="w-4 h-4 text-teal-700 dark:text-teal-400" aria-hidden="true" />
+              <span className="hidden md:inline">Help</span>
+            </button>
 
             <AppRefreshButton />
 
@@ -281,6 +297,11 @@ export function AuthenticatedShell({ children, pageTitle }: AuthenticatedShellPr
         />
       )}
       {!showDailyStreakModal && <InteractiveWalkthrough variant="modal" />}
+      <QuickHelpModal
+        isOpen={isQuickHelpOpen}
+        onClose={() => setIsQuickHelpOpen(false)}
+        onRestartTour={onboarding ? () => onboarding.replayWalkthrough() : undefined}
+      />
       <AccountMenuModal
         isOpen={isAccountOpen}
         onClose={() => setIsAccountOpen(false)}

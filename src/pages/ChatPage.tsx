@@ -486,7 +486,7 @@ export function ChatPage() {
                   Ghana STG Assistant
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                  Grounded in Ghana Standard Treatment Guidelines via server-side RAG.
+                  Answers from Ghana&apos;s official treatment book (STG).
                 </p>
               </div>
             </div>
@@ -521,16 +521,77 @@ export function ChatPage() {
             {loadingMessages ? (
               <ChatMessagesSkeleton />
             ) : messages.length === 0 ? (
-              <div className="py-12 text-center max-w-md mx-auto">
-                <div className="w-12 h-12 rounded-xl bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-400 flex items-center justify-center mx-auto">
-                  <BookOpen className="w-6 h-6" aria-hidden="true" />
+              <div className="py-6 sm:py-10 max-w-2xl mx-auto space-y-6">
+                <div className="text-center">
+                  <div className="w-12 h-12 rounded-xl bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-400 flex items-center justify-center mx-auto">
+                    <BookOpen className="w-6 h-6" aria-hidden="true" />
+                  </div>
+                  <h3 className="mt-3 font-display font-bold text-lg text-slate-900 dark:text-white">
+                    What would you like to do today?
+                  </h3>
+                  <p className="mt-1 text-sm text-slate-600 dark:text-slate-400 leading-relaxed max-w-md mx-auto">
+                    Tap a question below to try the AI assistant, or jump straight to tests, courses, or credits.
+                  </p>
                 </div>
-                <h3 className="mt-4 font-display font-semibold text-base text-slate-900 dark:text-white">
-                  Start an STG Consultation
-                </h3>
-                <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                  Ask about first-line treatment protocols, paediatric dosing, contraindications, or diagnostic criteria from the Ghana Standard Treatment Guidelines.
-                </p>
+
+                {/* One-tap Sample Questions */}
+                <div className="space-y-2">
+                  <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                    Try asking (tap to fill the box below):
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    {[
+                      'What is the first-line treatment for uncomplicated malaria?',
+                      'What is the amoxicillin dose for a child with pneumonia?',
+                      'How do I manage mild hypertension in adults?',
+                    ].map((prompt) => (
+                      <button
+                        key={prompt}
+                        type="button"
+                        onClick={() => {
+                          setInputText(prompt);
+                          composerInputRef.current?.focus();
+                        }}
+                        className="app-press text-left rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F6F8F8] dark:bg-slate-800/70 hover:border-teal-600 dark:hover:border-teal-500 px-3.5 py-3 text-xs sm:text-sm text-slate-800 dark:text-slate-100 leading-snug transition-colors cursor-pointer"
+                      >
+                        &ldquo;{prompt}&rdquo;
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Quick Jump Shortcuts */}
+                <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
+                  <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                    Or jump straight to another part of the app:
+                  </p>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                    <Link
+                      to="/tests"
+                      className="app-press rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-teal-600 px-3 py-2.5 text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-100 text-center transition-colors"
+                    >
+                      Take a Test
+                    </Link>
+                    <Link
+                      to="/modules"
+                      className="app-press rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-teal-600 px-3 py-2.5 text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-100 text-center transition-colors"
+                    >
+                      Open Courses
+                    </Link>
+                    <Link
+                      to="/cases"
+                      className="app-press rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-teal-600 px-3 py-2.5 text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-100 text-center transition-colors"
+                    >
+                      Patient Cases
+                    </Link>
+                    <Link
+                      to="/pricing"
+                      className="app-press rounded-xl border border-teal-200 dark:border-teal-800 bg-teal-50/70 dark:bg-teal-950/40 hover:border-teal-600 px-3 py-2.5 text-xs sm:text-sm font-semibold text-teal-800 dark:text-teal-300 text-center transition-colors"
+                    >
+                      Buy Credits
+                    </Link>
+                  </div>
+                </div>
               </div>
             ) : (
               messages.map((msg) => (

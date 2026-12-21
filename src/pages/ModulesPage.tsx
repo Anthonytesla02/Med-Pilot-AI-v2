@@ -168,14 +168,14 @@ export function ModulesPage() {
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="font-display font-bold text-lg sm:text-xl text-slate-900 dark:text-white">
-                  Learning Modules
+                  Short Courses
                 </h2>
                 <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-                  Structured Ghana STG curriculum modules with guided lessons and mastery quizzes.
+                  1. Pick any course below · 2. Read the short lessons · 3. Score 70% or higher on the quiz to finish.
                 </p>
               </div>
               <span className="text-xs font-mono text-slate-500 dark:text-slate-400 tabular-nums">
-                {filterByDifficulty(modules, difficultyFilter).length} of {modules.length} modules
+                {filterByDifficulty(modules, difficultyFilter).length} of {modules.length} courses
               </span>
             </div>
 

@@ -224,15 +224,21 @@ export function AuthPage() {
                 <span className="font-display font-bold text-xl tracking-tight">Med Pilot AI</span>
               </div>
               <h2 className="mt-8 font-display font-bold text-2xl leading-snug text-balance">
-                Ghana Standard Treatment Guidelines clinical learning workspace
+                Simple study help for Ghana STG
               </h2>
               <p className="mt-3 text-sm text-teal-100/90 leading-relaxed">
-                Sign in with your institutional credentials to access STG-cited AI consultations, patient cases, and pharmacy practice modules.
+                Create a free account in about 1 minute to get 10 free credits. Ask drug questions, read short courses, solve patient cases, and take practice tests anytime.
               </p>
+
+              <ol className="mt-6 space-y-2.5 text-sm text-teal-50">
+                <li>1. Pick your role and school or hospital.</li>
+                <li>2. Enter your email and choose a password.</li>
+                <li>3. Go straight in with 10 free credits.</li>
+              </ol>
             </div>
 
-            <div className="mt-8 pt-6 border-t border-teal-800 text-xs text-teal-100/80 space-y-2">
-              <p>Supported institutions include Origin College, Pharma Trust, Senes College, Ghana Health Service Training School, and partner facilities.</p>
+            <div className="mt-8 pt-6 border-t border-teal-800 text-xs text-teal-100/85 space-y-2">
+              <p>Already signed up? Use the &ldquo;Log In&rdquo; tab with your email and password.</p>
             </div>
           </aside>
 
@@ -255,26 +261,26 @@ export function AuthPage() {
                 role="tab"
                 aria-selected={mode === 'signin'}
                 onClick={() => switchMode('signin')}
-                className={`min-h-[44px] rounded-lg text-sm font-semibold transition-colors ${
+                className={`min-h-[44px] rounded-lg text-sm font-semibold transition-colors cursor-pointer ${
                   mode === 'signin'
                     ? 'bg-white dark:bg-slate-900 text-teal-700 dark:text-teal-400 shadow-sm'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
-                Sign In
+                Log In
               </button>
               <button
                 type="button"
                 role="tab"
                 aria-selected={mode === 'signup'}
                 onClick={() => switchMode('signup')}
-                className={`min-h-[44px] rounded-lg text-sm font-semibold transition-colors ${
+                className={`min-h-[44px] rounded-lg text-sm font-semibold transition-colors cursor-pointer ${
                   mode === 'signup'
                     ? 'bg-white dark:bg-slate-900 text-teal-700 dark:text-teal-400 shadow-sm'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
-                Create Account
+                Create Free Account
               </button>
             </div>
 
@@ -300,16 +306,16 @@ export function AuthPage() {
               <form onSubmit={handleSignInSubmit} noValidate className="mt-6 space-y-5">
                 <div>
                   <h1 className="font-display font-bold text-xl sm:text-2xl text-slate-900 dark:text-white">
-                    Welcome back
+                    Log in to your account
                   </h1>
                   <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-                    Sign in to continue your STG clinical training.
+                    Enter the email and password you used when signing up.
                   </p>
                 </div>
 
                 <div>
                   <label htmlFor="signin-email" className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1.5">
-                    Email Address
+                    Your Email Address
                   </label>
                   <input
                     id="signin-email"
@@ -317,8 +323,8 @@ export function AuthPage() {
                     autoComplete="email"
                     value={signInEmail}
                     onChange={(e) => setSignInEmail(e.target.value)}
-                    placeholder="name@institution.edu.gh"
-                    className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-teal-600"
+                    placeholder="e.g. yourname@gmail.com"
+                    className="w-full min-h-[46px] px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-teal-600"
                   />
                   {errors.email && (
                     <p className="mt-1.5 text-xs text-red-700 dark:text-red-400">{errors.email}</p>
@@ -333,7 +339,7 @@ export function AuthPage() {
                     <button
                       type="button"
                       onClick={() => switchMode('reset')}
-                      className="text-xs font-medium text-teal-700 dark:text-teal-400 hover:underline"
+                      className="text-xs font-semibold text-teal-700 dark:text-teal-400 hover:underline cursor-pointer"
                     >
                       Forgot password?
                     </button>
@@ -346,15 +352,16 @@ export function AuthPage() {
                       value={signInPassword}
                       onChange={(e) => setSignInPassword(e.target.value)}
                       placeholder="Enter your password"
-                      className="w-full min-h-[44px] pl-3.5 pr-12 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-teal-600"
+                      className="w-full min-h-[46px] pl-3.5 pr-20 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-teal-600"
                     />
                     <button
                       type="button"
                       onClick={() => setShowSignInPassword((v) => !v)}
                       aria-label={showSignInPassword ? 'Hide password' : 'Show password'}
-                      className="absolute right-1 top-1/2 -translate-y-1/2 min-w-[40px] min-h-[40px] flex items-center justify-center text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                      className="absolute right-1.5 top-1/2 -translate-y-1/2 min-h-[36px] px-2.5 rounded-lg inline-flex items-center gap-1 text-xs font-medium text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                     >
-                      {showSignInPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      {showSignInPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                      <span>{showSignInPassword ? 'Hide' : 'Show'}</span>
                     </button>
                   </div>
                   {errors.password && (
@@ -365,20 +372,20 @@ export function AuthPage() {
                 <button
                   type="submit"
                   disabled={isSubmitting}
-                  className="w-full min-h-[48px] px-4 py-3 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors"
+                  className="w-full min-h-[48px] px-4 py-3 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
                 >
                   {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
-                  Sign In
+                  {isSubmitting ? 'Logging you in...' : 'Log In'}
                 </button>
 
                 <p className="text-center text-sm text-slate-600 dark:text-slate-400">
-                  New to Med Pilot AI?{' '}
+                  First time here?{' '}
                   <button
                     type="button"
                     onClick={() => switchMode('signup')}
-                    className="font-semibold text-teal-700 dark:text-teal-400 hover:underline"
+                    className="font-semibold text-teal-700 dark:text-teal-400 hover:underline cursor-pointer"
                   >
-                    Create an account
+                    Create a free account
                   </button>
                 </p>
               </form>
@@ -386,16 +393,16 @@ export function AuthPage() {
               <form onSubmit={handleSignUpSubmit} noValidate className="mt-6 space-y-4">
                 <div>
                   <h1 className="font-display font-bold text-xl sm:text-2xl text-slate-900 dark:text-white">
-                    Create your learner account
+                    Create your free account
                   </h1>
                   <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-                    Register with your role and Ghanaian training institution.
+                    Takes about 1 minute · Includes 10 free credits · No card needed
                   </p>
                 </div>
 
                 <div>
                   <label htmlFor="signup-name" className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1.5">
-                    Full Name
+                    Your Full Name
                   </label>
                   <input
                     id="signup-name"
@@ -404,69 +411,79 @@ export function AuthPage() {
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
                     placeholder="e.g. Ama Mensah"
-                    className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-teal-600"
+                    className="w-full min-h-[46px] px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-teal-600"
                   />
                   {errors.fullName && (
                     <p className="mt-1.5 text-xs text-red-700 dark:text-red-400">{errors.fullName}</p>
                   )}
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label htmlFor="signup-role" className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1.5">
-                      Role
-                    </label>
-                    <select
-                      id="signup-role"
-                      value={role}
-                      onChange={(e) => setRole(e.target.value as PublicRole)}
-                      className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-teal-600"
-                    >
-                      {ALLOWED_PUBLIC_ROLES.map((item) => (
-                        <option key={item.value} value={item.value}>
-                          {item.label}
-                        </option>
-                      ))}
-                    </select>
-                    {errors.role && (
-                      <p className="mt-1.5 text-xs text-red-700 dark:text-red-400">{errors.role}</p>
-                    )}
+                <div>
+                  <span className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1.5">
+                    Who are you? (Tap one)
+                  </span>
+                  <div role="radiogroup" aria-label="Account role" className="grid grid-cols-3 gap-2">
+                    {ALLOWED_PUBLIC_ROLES.map((item) => {
+                      const active = role === item.value;
+                      return (
+                        <button
+                          key={item.value}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          onClick={() => setRole(item.value)}
+                          className={`min-h-[44px] px-2.5 py-2 rounded-xl border text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-teal-700 border-teal-700 text-white'
+                              : 'bg-white dark:bg-slate-950 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-teal-600'
+                          }`}
+                        >
+                          {item.value === 'worker_intern' ? 'Intern' : item.label}
+                        </button>
+                      );
+                    })}
                   </div>
+                  {errors.role && (
+                    <p className="mt-1.5 text-xs text-red-700 dark:text-red-400">{errors.role}</p>
+                  )}
+                </div>
 
-                  <div>
-                    <label htmlFor="signup-school" className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1.5">
-                      School / Institution
-                    </label>
-                    <select
-                      id="signup-school"
-                      value={school}
-                      onChange={(e) => setSchool(e.target.value)}
-                      className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-teal-600"
-                    >
-                      {SCHOOL_OPTIONS.map((opt) => (
-                        <option key={opt} value={opt}>
-                          {opt}
-                        </option>
-                      ))}
-                    </select>
-                    {errors.school && (
-                      <p className="mt-1.5 text-xs text-red-700 dark:text-red-400">{errors.school}</p>
-                    )}
-                  </div>
+                <div>
+                  <label htmlFor="signup-school" className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1.5">
+                    Your School or Hospital
+                  </label>
+                  <select
+                    id="signup-school"
+                    value={school}
+                    onChange={(e) => setSchool(e.target.value)}
+                    className="w-full min-h-[46px] px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-teal-600"
+                  >
+                    {SCHOOL_OPTIONS.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                    Not listed? Pick &ldquo;Other&rdquo; at the bottom of the list.
+                  </p>
+                  {errors.school && (
+                    <p className="mt-1.5 text-xs text-red-700 dark:text-red-400">{errors.school}</p>
+                  )}
                 </div>
 
                 {school === 'Other' && (
                   <div>
                     <label htmlFor="signup-custom-school" className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1.5">
-                      Custom Institution Name
+                      Type Your School or Hospital Name
                     </label>
                     <input
                       id="signup-custom-school"
                       type="text"
                       value={customSchool}
                       onChange={(e) => setCustomSchool(e.target.value)}
-                      placeholder="Enter your institution name"
-                      className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-teal-600"
+                      placeholder="e.g. Kumasi Technical University"
+                      className="w-full min-h-[46px] px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-teal-600"
                     />
                     {errors.customSchool && (
                       <p className="mt-1.5 text-xs text-red-700 dark:text-red-400">{errors.customSchool}</p>
@@ -476,7 +493,7 @@ export function AuthPage() {
 
                 <div>
                   <label htmlFor="signup-email" className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1.5">
-                    Email Address
+                    Your Email Address
                   </label>
                   <input
                     id="signup-email"
@@ -484,9 +501,12 @@ export function AuthPage() {
                     autoComplete="email"
                     value={signUpEmail}
                     onChange={(e) => setSignUpEmail(e.target.value)}
-                    placeholder="name@institution.edu.gh"
-                    className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-teal-600"
+                    placeholder="e.g. yourname@gmail.com"
+                    className="w-full min-h-[46px] px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-teal-600"
                   />
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                    Use an email you remember — you will use it to log in later.
+                  </p>
                   {errors.email && (
                     <p className="mt-1.5 text-xs text-red-700 dark:text-red-400">{errors.email}</p>
                   )}
@@ -494,7 +514,7 @@ export function AuthPage() {
 
                 <div>
                   <label htmlFor="signup-password" className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1.5">
-                    Password
+                    Create a Password
                   </label>
                   <div className="relative">
                     <input
@@ -503,16 +523,17 @@ export function AuthPage() {
                       autoComplete="new-password"
                       value={signUpPassword}
                       onChange={(e) => setSignUpPassword(e.target.value)}
-                      placeholder="Create a strong password"
-                      className="w-full min-h-[44px] pl-3.5 pr-12 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-teal-600"
+                      placeholder="e.g. Pharmacy2026"
+                      className="w-full min-h-[46px] pl-3.5 pr-20 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-teal-600"
                     />
                     <button
                       type="button"
                       onClick={() => setShowSignUpPassword((v) => !v)}
                       aria-label={showSignUpPassword ? 'Hide password' : 'Show password'}
-                      className="absolute right-1 top-1/2 -translate-y-1/2 min-w-[40px] min-h-[40px] flex items-center justify-center text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                      className="absolute right-1.5 top-1/2 -translate-y-1/2 min-h-[36px] px-2.5 rounded-lg inline-flex items-center gap-1 text-xs font-medium text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                     >
-                      {showSignUpPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      {showSignUpPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                      <span>{showSignUpPassword ? 'Hide' : 'Show'}</span>
                     </button>
                   </div>
                   {errors.password && (
@@ -524,7 +545,7 @@ export function AuthPage() {
                         key={hint.id}
                         className={`inline-flex items-center gap-1.5 ${
                           hint.met
-                            ? 'text-emerald-700 dark:text-emerald-400'
+                            ? 'text-emerald-700 dark:text-emerald-400 font-medium'
                             : 'text-slate-500 dark:text-slate-400'
                         }`}
                       >
@@ -538,20 +559,20 @@ export function AuthPage() {
                 <button
                   type="submit"
                   disabled={isSubmitting}
-                  className="w-full min-h-[48px] px-4 py-3 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors"
+                  className="w-full min-h-[48px] px-4 py-3 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
                 >
                   {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
-                  Create Account
+                  {isSubmitting ? 'Creating your account...' : 'Create Free Account'}
                 </button>
 
                 <p className="text-center text-sm text-slate-600 dark:text-slate-400">
-                  Already registered?{' '}
+                  Already have an account?{' '}
                   <button
                     type="button"
                     onClick={() => switchMode('signin')}
-                    className="font-semibold text-teal-700 dark:text-teal-400 hover:underline"
+                    className="font-semibold text-teal-700 dark:text-teal-400 hover:underline cursor-pointer"
                   >
-                    Sign in
+                    Log in here
                   </button>
                 </p>
               </form>

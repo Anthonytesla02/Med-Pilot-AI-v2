@@ -346,13 +346,13 @@ export function PricingPage() {
             className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600 dark:text-slate-300"
           >
             <Link to="/" className="hover:text-teal-700 dark:hover:text-teal-400 transition-colors whitespace-nowrap shrink-0">
-              Overview
+              Home
             </Link>
             <Link to="/modules" className="hover:text-teal-700 dark:hover:text-teal-400 transition-colors whitespace-nowrap shrink-0">
-              Modules
+              Courses
             </Link>
             <Link to="/tests" className="hover:text-teal-700 dark:hover:text-teal-400 transition-colors whitespace-nowrap shrink-0">
-              Practice
+              Tests
             </Link>
             <Link to="/profile" className="hover:text-teal-700 dark:hover:text-teal-400 transition-colors whitespace-nowrap shrink-0">
               Profile
@@ -362,10 +362,10 @@ export function PricingPage() {
           <div className="flex items-center gap-3 shrink-0">
             <ThemeToggle />
             <Link
-              to={session ? '/chat' : '/auth'}
+              to={session ? '/chat' : '/auth?mode=signin'}
               className="inline-flex items-center justify-center min-h-[40px] px-4 py-2 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-sm font-medium whitespace-nowrap shrink-0 transition-colors"
             >
-              {session ? 'Open App' : 'Sign In'}
+              {session ? 'Back to App' : 'Log In'}
             </Link>
           </div>
         </div>
@@ -377,13 +377,13 @@ export function PricingPage() {
           <div className="lg:col-span-7 flex flex-col justify-between bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 sm:p-7">
             <div>
               <p className="text-xs font-medium text-teal-700 dark:text-teal-400">
-                Selar.com Checkout · Mobile Money, Bank Cards &amp; Transfers
+                Pay with MTN MoMo, Telecel Cash, Bank Card, or Transfer
               </p>
               <h1 className="mt-2 font-display font-bold text-2xl sm:text-3xl lg:text-4xl tracking-tight text-slate-900 dark:text-white text-balance">
-                Top up your Med Pilot AI credits
+                Buy credits for Med Pilot AI
               </h1>
               <p className="mt-2.5 text-sm sm:text-base text-slate-600 dark:text-slate-400 leading-relaxed max-w-2xl">
-                Pay securely in Ghana Cedis via Selar using MTN MoMo, Telecel Cash, Visa/Mastercard, or Bank Transfer. Credits never expire and unlock only after verified Selar confirmation.
+                Pick a credit pack below, pay safely in Ghana Cedis on Selar, and your credits are added right after your payment is confirmed.
               </p>
             </div>
 
@@ -490,14 +490,32 @@ export function PricingPage() {
         )}
 
         {/* Credit Packs Grid */}
-        <section aria-labelledby="packs-heading">
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 mb-5">
+        <section aria-labelledby="packs-heading" className="space-y-5">
+          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-3 gap-4 text-sm">
+            <div>
+              <p className="font-mono text-xs font-semibold text-teal-700 dark:text-teal-400">Step 01</p>
+              <p className="mt-0.5 font-semibold text-slate-900 dark:text-white">Pick a credit pack below</p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">Tap the button on the pack you want.</p>
+            </div>
+            <div>
+              <p className="font-mono text-xs font-semibold text-teal-700 dark:text-teal-400">Step 02</p>
+              <p className="mt-0.5 font-semibold text-slate-900 dark:text-white">Pay on Selar</p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">Use MTN MoMo, Telecel Cash, or Bank Card.</p>
+            </div>
+            <div>
+              <p className="font-mono text-xs font-semibold text-teal-700 dark:text-teal-400">Step 03</p>
+              <p className="mt-0.5 font-semibold text-slate-900 dark:text-white">Get your credits</p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">Added after confirmation, or enter your Receipt ID.</p>
+            </div>
+          </div>
+
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
             <div>
               <h2 id="packs-heading" className="font-display font-bold text-xl sm:text-2xl text-slate-900 dark:text-white">
                 Choose a Credit Pack
               </h2>
               <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-                One-time payment in GHS · Instant wallet credit upon Selar confirmation
+                One-time payment in Ghana Cedis · Credits never expire
               </p>
             </div>
             <Link
@@ -600,7 +618,7 @@ export function PricingPage() {
                         <span>
                           {session
                             ? `Buy ${pack.name} — ${pack.currency} ${packPrice.toFixed(2)}`
-                            : `Sign In to Buy ${pack.name}`}
+                            : `Log In to Buy ${pack.name}`}
                         </span>
                         <ArrowRight className="w-4 h-4" aria-hidden="true" />
                       </button>
@@ -784,10 +802,10 @@ export function PricingPage() {
                   id="selar-checkout-title"
                   className="font-display font-bold text-lg text-slate-900 dark:text-white"
                 >
-                  Confirm Selar Checkout
+                  Confirm Your Order
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  {isTestMode ? 'Selar Test Mode · No real money charged' : 'Powered by Selar.com Secure Checkout'}
+                  {isTestMode ? 'Test Mode · No real money charged' : 'Pay safely via Selar (MoMo, Card, or Transfer)'}
                 </p>
               </div>
               <button
